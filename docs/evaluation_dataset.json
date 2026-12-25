@@ -1,0 +1,38 @@
+[
+  {
+    "id": "eval-clean-pdf-01",
+    "filename": "acme_cloud_inv_2026_101.pdf",
+    "raw_text": "INVOICE\nInvoice Number: INV-2026-101\nInvoice Date: 2026-11-15\nSupplier: Horizon Cloud Ltd\nCustomer: Acme Financial Ops\nCurrency: USD\n1. Compute Cluster Hosting | Qty: 2 | Unit Price: 500.00 | Line Total: 1000.00\n2. Managed PostgreSQL Storage | Qty: 1 | Unit Price: 200.00 | Line Total: 200.00\nSubtotal: 1200.00\nTax: 180.00\nTotal: 1380.00",
+    "ground_truth": {
+      "invoice_number": "INV-2026-101",
+      "invoice_date": "2026-11-15",
+      "supplier_name": "Horizon Cloud Ltd",
+      "customer_name": "Acme Financial Ops",
+      "subtotal": 1200.0,
+      "tax": 180.0,
+      "total": 1380.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "id": "eval-math-mismatch-pdf-02",
+    "filename": "vertex_hardware_mismatch.pdf",
+    "raw_text": "COMMERCIAL INVOICE\nInvoice Number: VTX-9004\nInvoice Date: 2026-11-20\nSupplier: Vertex Hardware Corp\nCustomer: Acme Financial Ops\nCurrency: USD\nItem: Workstation Laptop | Qty: 2 | Unit Price: 1000.00 | Line Total: 2000.00\nSubtotal: 2000.00\nTax: 200.00\nTotal: 2500.00",
+    "ground_truth": {
+      "invoice_number": "VTX-9004",
+      "invoice_date": "2026-11-20",
+      "supplier_name": "Vertex Hardware Corp",
+      "customer_name": "Acme Financial Ops",
+      "subtotal": 2000.0,
+      "tax": 200.0,
+      "total": 2500.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "id": "eval-corrupt-pdf-05",
+    "filename": "corrupted_payload.pdf",
+    "corrupt": true,
+    "raw_text": ""
+  }
+]

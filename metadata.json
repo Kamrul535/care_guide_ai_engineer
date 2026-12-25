@@ -1,0 +1,6 @@
+{
+  "name": "DocLedger AI — Document Intelligence System",
+  "description": "AI-powered financial document processing, structured invoice extraction, deterministic validation, PDF/Excel cross-verification, and semantic search platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
