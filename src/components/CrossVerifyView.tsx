@@ -50,25 +50,30 @@ export function CrossVerifyView({ documents }: CrossVerifyViewProps) {
       setSheetOptions([]);
       return;
     }
-    void api.getDocument(excelDocId).then((res) => {
-      const sheets = res.extracted_text?.structured?.sheets ?? [];
-      setSheetOptions(sheets.map((s) => ({ sheetName: s.sheetName, headers: s.headers })));
-      if (sheets.length > 0) {
-        const headers = sheets[0].headers;
-        const guess = (terms: string[]) =>
-          headers.find((h) => terms.some((t) => h.toLowerCase().includes(t))) || '';
-        setMapping({
-          sheet_name: sheets[0].sheetName,
-          invoice_number: guess(['invoice', 'inv']),
-          supplier_name: guess(['supplier', 'vendor']),
-          invoice_date: guess(['date']),
-          subtotal: guess(['subtotal', 'net']),
-          tax: guess(['tax', 'vat']),
-          total: guess(['total', 'amount', 'gross']),
-          currency: guess(['curr']),
-        });
-      }
-    });
+    void api
+      .getDocument(excelDocId)
+      .then((res) => {
+        const sheets = res.extracted_text?.structured?.sheets ?? [];
+        setSheetOptions(sheets.map((s) => ({ sheetName: s.sheetName, headers: s.headers })));
+        if (sheets.length > 0) {
+          const headers = sheets[0].headers;
+          const guess = (terms: string[]) =>
+            headers.find((h) => terms.some((t) => h.toLowerCase().includes(t))) || '';
+          setMapping({
+            sheet_name: sheets[0].sheetName,
+            invoice_number: guess(['invoice', 'inv']),
+            supplier_name: guess(['supplier', 'vendor']),
+            invoice_date: guess(['date']),
+            subtotal: guess(['subtotal', 'net']),
+            tax: guess(['tax', 'vat']),
+            total: guess(['total', 'amount', 'gross']),
+            currency: guess(['curr']),
+          });
+        }
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to inspect spreadsheet sheets.');
+      });
   }, [excelDocId]);
 
   const handleRunPdfPdf = async (e: React.FormEvent) => {

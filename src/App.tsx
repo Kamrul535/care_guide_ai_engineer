@@ -11,6 +11,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import { AuthView } from './components/AuthView';
 import { CrossVerifyView } from './components/CrossVerifyView';
 import { DashboardView } from './components/DashboardView';
@@ -19,6 +20,7 @@ import { SearchView } from './components/SearchView';
 import { SettingsEvaluationView } from './components/SettingsEvaluationView';
 import { StatusLabel } from './components/StatusLabel';
 import { UploadView } from './components/UploadView';
+import { auth, signOutFirebase } from './firebase';
 import { api } from './lib/apiClient';
 import type { DashboardStatsResponse, DocumentListItem, ProcessingJobItem, User } from './types/api';
 
@@ -26,6 +28,8 @@ type NavTab = 'dashboard' | 'upload' | 'documents' | 'processing' | 'reviews' | 
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [stats, setStats] = useState<DashboardStatsResponse | null>(null);
@@ -33,6 +37,14 @@ export default function App() {
   const [jobs, setJobs] = useState<ProcessingJobItem[]>([]);
   const [reviews, setReviews] = useState<Array<Record<string, unknown>>>([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseUser(fbUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
 
   const refreshWorkspace = useCallback(async () => {
     if (!user) return;
@@ -76,7 +88,7 @@ export default function App() {
   }, [user, jobs, refreshWorkspace]);
 
   if (!user) {
-    return <AuthView onAuthenticated={setUser} />;
+    return <AuthView onAuthenticated={setUser} googleEmail={firebaseUser?.email ?? null} />;
   }
 
   const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard; count?: number }> = [
@@ -136,7 +148,7 @@ export default function App() {
           <button
             type="button"
             onClick={async () => {
-              await api.logout();
+              await Promise.allSettled([api.logout(), signOutFirebase()]);
               setUser(null);
             }}
             className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md"
@@ -407,7 +419,7 @@ export default function App() {
           ) : activeTab === 'search' ? (
             <SearchView onSelectDocument={openDocument} />
           ) : (
-            <SettingsEvaluationView />
+            <SettingsEvaluationView firebaseUser={firebaseUser} authReady={authReady} documents={documents} />
           )}
         </main>
       </div>

@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Cloud, Lock, ShieldCheck } from 'lucide-react';
+import { signInWithGoogle } from '../firebase';
 import { api } from '../lib/apiClient';
+import { ensureUserProfile } from '../lib/firebaseSync';
 import type { User } from '../types/api';
 
 interface AuthViewProps {
   onAuthenticated: (user: User) => void;
+  googleEmail?: string | null;
 }
 
-export function AuthView({ onAuthenticated }: AuthViewProps) {
+export function AuthView({ onAuthenticated, googleEmail }: AuthViewProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -46,6 +49,19 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
       onAuthenticated(user);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Demo sign-in failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleConnect = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const cred = await signInWithGoogle();
+      await ensureUserProfile(cred.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
       setLoading(false);
     }
@@ -170,6 +186,15 @@ export function AuthView({ onAuthenticated }: AuthViewProps) {
           >
             <ShieldCheck className="h-4 w-4 text-blue-600" />
             <span>Enter Demo Workspace (demo@docledger.local)</span>
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleConnect}
+            className="mt-2.5 w-full py-2 px-4 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-md transition-colors flex items-center justify-center gap-2"
+          >
+            <Cloud className="h-4 w-4 text-blue-600" />
+            <span>{googleEmail ? `Cloud Sync connected (${googleEmail})` : 'Connect Google Account for Cloud Sync'}</span>
           </button>
         </div>
       </div>

@@ -1,0 +1,224 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private owner-only profile storing Google-authenticated user identity metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document path."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified user email address (PII, owner-only read)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name."
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional avatar URL or empty string."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated."
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "SyncedDocument": {
+      "title": "Synced Document Summary",
+      "description": "Compact invoice document metadata and extracted financial summary synced to the user's cloud workspace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document UUID matching the path variable."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Original uploaded filename."
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["pdf", "image", "spreadsheet"],
+          "description": "Normalized document category."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "UPLOADED",
+            "QUEUED",
+            "EXTRACTING",
+            "AI_PROCESSING",
+            "VALIDATING",
+            "INDEXING",
+            "NEEDS_REVIEW",
+            "COMPLETED",
+            "APPROVED",
+            "FAILED"
+          ],
+          "description": "Current processing or review status."
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Extracted invoice identifier or null."
+        },
+        "supplierName": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Extracted supplier legal/display name or null."
+        },
+        "currency": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "ISO currency code or null."
+        },
+        "total": {
+          "type": "number",
+          "description": "Extracted total invoice amount or null."
+        },
+        "confidenceScore": {
+          "type": "number",
+          "description": "Calibrated extraction confidence between 0 and 1, or null."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "filename",
+        "fileType",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EvaluationRunRecord": {
+      "title": "Evaluation Run Record",
+      "description": "Immutable record of actual measured benchmark metrics from a live evaluation run.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Evaluation run ID matching the path variable."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "datasetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Name of the labeled benchmark dataset."
+        },
+        "totalSamples": {
+          "type": "number",
+          "description": "Number of evaluated documents."
+        },
+        "fieldAccuracy": {
+          "type": "number",
+          "description": "Measured field-level accuracy percentage (0-100)."
+        },
+        "invoiceAccuracy": {
+          "type": "number",
+          "description": "Measured invoice-level exact accuracy percentage (0-100)."
+        },
+        "validationAccuracy": {
+          "type": "number",
+          "description": "Measured validation rule detection percentage (0-100)."
+        },
+        "avgProcessingMs": {
+          "type": "number",
+          "description": "Measured average latency in milliseconds."
+        },
+        "successRate": {
+          "type": "number",
+          "description": "Measured document processing success rate (0-100)."
+        },
+        "failureRate": {
+          "type": "number",
+          "description": "Measured document processing failure rate (0-100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "datasetName",
+        "totalSamples",
+        "fieldAccuracy",
+        "invoiceAccuracy",
+        "validationAccuracy",
+        "avgProcessingMs",
+        "successRate",
+        "failureRate",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private owner-only user profile document (PII isolated)."
+    },
+    "/workspaces/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/SyncedDocument" },
+      "description": "Cloud-synced compact invoice summaries scoped to the authenticated user's workspace."
+    },
+    "/workspaces/{userId}/evaluationRuns/{runId}": {
+      "schema": { "$ref": "#/entities/EvaluationRunRecord" },
+      "description": "Immutable benchmark evaluation run metrics scoped to the authenticated user's workspace."
+    }
+  }
+}

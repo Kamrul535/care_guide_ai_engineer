@@ -45,6 +45,7 @@ async function refreshAccessToken(): Promise<boolean> {
   try {
     const res = await fetch('/api/auth/refresh/', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh: refreshToken }),
     });
@@ -61,6 +62,25 @@ async function refreshAccessToken(): Promise<boolean> {
   }
 }
 
+async function fetchWithRetry(url: string, init: RequestInit, maxNetworkRetries = 2): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxNetworkRetries; attempt += 1) {
+    try {
+      return await fetch(url, { ...init, credentials: 'same-origin' });
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxNetworkRetries) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
+    }
+  }
+  const rawMsg = lastError instanceof Error ? lastError.message : '';
+  if (/failed to fetch|networkerror|load failed/i.test(rawMsg)) {
+    throw new Error('Unable to reach the server (network error or server restart). Please refresh the page and retry.');
+  }
+  throw lastError instanceof Error ? lastError : new Error('Network request failed.');
+}
+
 async function apiFetch<T>(url: string, init: RequestInit = {}, retryOn401 = true, retryHtml = true): Promise<T> {
   const headers = new Headers(init.headers);
   if (accessToken) {
@@ -70,7 +90,7 @@ async function apiFetch<T>(url: string, init: RequestInit = {}, retryOn401 = tru
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetchWithRetry(url, { ...init, headers });
   if (res.status === 401 && retryOn401 && refreshToken) {
     const refreshed = await refreshAccessToken();
     if (refreshed) {
@@ -135,6 +155,7 @@ export const api = {
     if (refreshToken) {
       await fetch('/api/auth/logout/', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refresh: refreshToken }),
       }).catch(() => {});
@@ -181,7 +202,7 @@ export const api = {
   fetchDocumentPreviewBlobUrl: async (id: string): Promise<string> => {
     const headers = new Headers();
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
-    const res = await fetch(`/api/documents/${id}/preview/`, { headers });
+    const res = await fetchWithRetry(`/api/documents/${id}/preview/`, { headers });
     if (!res.ok) throw new Error('Unable to load document preview.');
     const blob = await res.blob();
     return URL.createObjectURL(blob);

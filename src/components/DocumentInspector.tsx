@@ -43,6 +43,10 @@ export function DocumentInspector({ documentId, onBack, onChanged }: DocumentIns
   const loadAll = async () => {
     setLoading(true);
     setError(null);
+    setInvoice(null);
+    setCorrections([]);
+    setIssues([]);
+    setPreviewUrl(null);
     try {
       const docRes = await api.getDocument(documentId);
       setDetail(docRes);

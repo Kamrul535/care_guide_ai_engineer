@@ -1,28 +1,125 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Save } from 'lucide-react';
+import type { User as FirebaseUser } from 'firebase/auth';
+import { Cloud, Play, Save, Trash2 } from 'lucide-react';
+import { signInWithGoogle, signOutFirebase } from '../firebase';
 import { api } from '../lib/apiClient';
-import type { EvaluationRun, Organization } from '../types/api';
+import {
+  deleteSyncedDocument,
+  ensureUserProfile,
+  listCloudEvaluationRuns,
+  listSyncedDocuments,
+  saveEvaluationRunToCloud,
+  syncDocumentSummaries,
+  type CloudDocumentSummary,
+  type CloudEvaluationSummary,
+} from '../lib/firebaseSync';
+import type { DocumentListItem, EvaluationRun, Organization } from '../types/api';
 
-export function SettingsEvaluationView() {
+interface SettingsEvaluationViewProps {
+  firebaseUser?: FirebaseUser | null;
+  authReady?: boolean;
+  documents?: DocumentListItem[];
+}
+
+export function SettingsEvaluationView({
+  firebaseUser = null,
+  authReady = false,
+  documents = [],
+}: SettingsEvaluationViewProps) {
   const [org, setOrg] = useState<Organization | null>(null);
   const [tolerance, setTolerance] = useState('2');
   const [maxUploadMb, setMaxUploadMb] = useState('50');
   const [batchSize, setBatchSize] = useState('20');
   const [runs, setRuns] = useState<EvaluationRun[]>([]);
+  const [cloudDocs, setCloudDocs] = useState<CloudDocumentSummary[]>([]);
+  const [cloudRuns, setCloudRuns] = useState<CloudEvaluationSummary[]>([]);
+  const [syncingCloud, setSyncingCloud] = useState(false);
   const [runningEval, setRunningEval] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void Promise.all([api.getMe(), api.listEvaluationRuns()]).then(([meRes, evalRes]) => {
-      setOrg(meRes.organization);
-      setTolerance(String(meRes.organization.rounding_tolerance_cents));
-      setMaxUploadMb(String(meRes.organization.max_upload_mb));
-      setBatchSize(String(meRes.organization.pdf_batch_size));
-      setRuns(evalRes.runs);
-    });
+    void Promise.all([api.getMe(), api.listEvaluationRuns()])
+      .then(([meRes, evalRes]) => {
+        setOrg(meRes.organization);
+        setTolerance(String(meRes.organization.rounding_tolerance_cents));
+        setMaxUploadMb(String(meRes.organization.max_upload_mb));
+        setBatchSize(String(meRes.organization.pdf_batch_size));
+        setRuns(evalRes.runs);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load settings.');
+      });
   }, []);
+
+  const fbUid = firebaseUser?.uid;
+  useEffect(() => {
+    if (!authReady || !fbUid) {
+      setCloudDocs([]);
+      setCloudRuns([]);
+      return;
+    }
+    void Promise.all([listSyncedDocuments(fbUid), listCloudEvaluationRuns(fbUid)])
+      .then(([docsRes, runsRes]) => {
+        setCloudDocs(docsRes);
+        setCloudRuns(runsRes);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load cloud-synced records.');
+      });
+  }, [authReady, fbUid]);
+
+  const handleConnectGoogle = async () => {
+    setError(null);
+    setMessage(null);
+    setSyncingCloud(true);
+    try {
+      const cred = await signInWithGoogle();
+      await ensureUserProfile(cred.user);
+      const [docsRes, runsRes] = await Promise.all([
+        listSyncedDocuments(cred.user.uid),
+        listCloudEvaluationRuns(cred.user.uid),
+      ]);
+      setCloudDocs(docsRes);
+      setCloudRuns(runsRes);
+      setMessage(`Connected Google Cloud Sync as ${cred.user.email}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
+
+  const handleDisconnectGoogle = async () => {
+    setError(null);
+    setMessage(null);
+    try {
+      await signOutFirebase();
+      setCloudDocs([]);
+      setCloudRuns([]);
+      setMessage('Disconnected Google Cloud Sync.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to disconnect Google account.');
+    }
+  };
+
+  const handleSyncDocuments = async () => {
+    if (!firebaseUser) return;
+    setError(null);
+    setMessage(null);
+    setSyncingCloud(true);
+    try {
+      const count = await syncDocumentSummaries(firebaseUser, documents);
+      const updated = await listSyncedDocuments(firebaseUser.uid);
+      setCloudDocs(updated);
+      setMessage(`Synced ${count} document summar${count === 1 ? 'y' : 'ies'} to your cloud workspace.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Cloud sync failed.');
+    } finally {
+      setSyncingCloud(false);
+    }
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,6 +148,10 @@ export function SettingsEvaluationView() {
     try {
       const run = await api.runEvaluation();
       setRuns((prev) => [run, ...prev]);
+      if (firebaseUser) {
+        await saveEvaluationRunToCloud(firebaseUser, run);
+        setCloudRuns(await listCloudEvaluationRuns(firebaseUser.uid));
+      }
       setMessage('Labeled benchmark evaluation completed using live extraction & validation pipelines.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Evaluation run failed.');
@@ -207,6 +308,111 @@ export function SettingsEvaluationView() {
             </p>
           )}
         </div>
+      </div>
+
+      {/* Cloud Sync (Firestore) */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Cloud Workspace Sync (Firestore)</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Save compact invoice summaries and immutable benchmark evaluation records to your private Google-authenticated cloud workspace.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            {firebaseUser ? (
+              <>
+                <span className="text-xs text-slate-600 font-mono">{firebaseUser.email}</span>
+                <button
+                  type="button"
+                  disabled={syncingCloud || documents.length === 0}
+                  onClick={handleSyncDocuments}
+                  className="px-3.5 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Cloud className="h-3.5 w-3.5" />
+                  <span>{syncingCloud ? 'Syncing...' : `Sync Documents (${documents.length})`}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisconnectGoogle}
+                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap"
+                >
+                  Disconnect
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={syncingCloud}
+                onClick={handleConnectGoogle}
+                className="px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Cloud className="h-3.5 w-3.5 text-blue-600" />
+                <span>{syncingCloud ? 'Connecting...' : 'Sign in with Google'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {firebaseUser && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="border border-slate-200 rounded p-3 space-y-2">
+              <p className="text-xs font-medium text-slate-700">Synced Document Summaries ({cloudDocs.length})</p>
+              {cloudDocs.length === 0 ? (
+                <p className="text-xs text-slate-500">No document summaries synced yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-xs">
+                  {cloudDocs.map((d) => (
+                    <li key={d.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-medium text-slate-800 truncate">{d.filename}</p>
+                        <p className="text-slate-500 font-mono truncate">
+                          {d.invoiceNumber ?? 'null'} · {d.status}
+                          {d.total !== null ? ` · ${d.total.toFixed(2)} ${d.currency ?? ''}` : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${d.filename} from cloud`}
+                        onClick={async () => {
+                          if (!firebaseUser) return;
+                          setError(null);
+                          try {
+                            await deleteSyncedDocument(firebaseUser.uid, d.id);
+                            setCloudDocs((prev) => prev.filter((item) => item.id !== d.id));
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Failed to remove document from cloud.');
+                          }
+                        }}
+                        className="text-slate-400 hover:text-red-600 p-1 shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="border border-slate-200 rounded p-3 space-y-2">
+              <p className="text-xs font-medium text-slate-700">Saved Evaluation Runs ({cloudRuns.length})</p>
+              {cloudRuns.length === 0 ? (
+                <p className="text-xs text-slate-500">No cloud evaluation runs recorded yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-xs">
+                  {cloudRuns.map((r) => (
+                    <li key={r.id} className="py-1.5 flex items-center justify-between gap-2">
+                      <span className="font-medium text-slate-800 truncate">{r.datasetName}</span>
+                      <span className="font-mono text-slate-600 shrink-0">
+                        {r.fieldAccuracy}% field · {r.successRate}% ok
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Deliverable Repository Architecture Summary */}

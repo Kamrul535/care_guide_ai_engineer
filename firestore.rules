@@ -1,0 +1,273 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable zero-trust primitives
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasUserProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isOptionalBoundedString(data, key, maxLen) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumberInRange(data, key, minVal, maxVal) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data)
+        || data[key] == null
+        || (data[key] is number);
+    }
+
+    // Pillar 2: Validation Blueprints (verbatim bounds from firebase-blueprint.json)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && isOptionalBoundedString(data, 'photoUrl', 512)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSyncedDocument(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'filename',
+          'fileType',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'filename',
+          'fileType',
+          'status',
+          'invoiceNumber',
+          'supplierName',
+          'currency',
+          'total',
+          'confidenceScore',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.filename is string
+        && data.filename.size() >= 1
+        && data.filename.size() <= 255
+        && data.fileType is string
+        && data.fileType in ['pdf', 'image', 'spreadsheet']
+        && data.status is string
+        && data.status in [
+          'UPLOADED',
+          'QUEUED',
+          'EXTRACTING',
+          'AI_PROCESSING',
+          'VALIDATING',
+          'INDEXING',
+          'NEEDS_REVIEW',
+          'COMPLETED',
+          'APPROVED',
+          'FAILED'
+        ]
+        && isOptionalBoundedString(data, 'invoiceNumber', 120)
+        && isOptionalBoundedString(data, 'supplierName', 200)
+        && isOptionalBoundedString(data, 'currency', 10)
+        && isOptionalNumber(data, 'total')
+        && isOptionalNumberInRange(data, 'confidenceScore', 0, 1)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluationRun(data) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'datasetName',
+          'totalSamples',
+          'fieldAccuracy',
+          'invoiceAccuracy',
+          'validationAccuracy',
+          'avgProcessingMs',
+          'successRate',
+          'failureRate',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'datasetName',
+          'totalSamples',
+          'fieldAccuracy',
+          'invoiceAccuracy',
+          'validationAccuracy',
+          'avgProcessingMs',
+          'successRate',
+          'failureRate',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.datasetName is string
+        && data.datasetName.size() >= 1
+        && data.datasetName.size() <= 160
+        && data.totalSamples is number
+        && data.totalSamples >= 0
+        && data.totalSamples <= 100000
+        && data.fieldAccuracy is number
+        && data.fieldAccuracy >= 0
+        && data.fieldAccuracy <= 100
+        && data.invoiceAccuracy is number
+        && data.invoiceAccuracy >= 0
+        && data.invoiceAccuracy <= 100
+        && data.validationAccuracy is number
+        && data.validationAccuracy >= 0
+        && data.validationAccuracy <= 100
+        && data.avgProcessingMs is number
+        && data.avgProcessingMs >= 0
+        && data.successRate is number
+        && data.successRate >= 0
+        && data.successRate <= 100
+        && data.failureRate is number
+        && data.failureRate >= 0
+        && data.failureRate <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // Pillar 6: PII Isolation — owner-only user profile, no listing allowed
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidUserProfile(incoming())
+        && isOwner(userId)
+        && isValidId(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Pillar 1 & 8: Workspace synced documents (Master Gate + strict owner list query)
+    match /workspaces/{userId}/documents/{documentId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(documentId)
+        && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(documentId)
+        && isValidSyncedDocument(incoming())
+        && incoming().id == documentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasUserProfile(userId);
+      allow update: if isVerified()
+        && isValidSyncedDocument(incoming())
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(documentId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'filename',
+          'status',
+          'invoiceNumber',
+          'supplierName',
+          'currency',
+          'total',
+          'confidenceScore',
+          'updatedAt'
+        ])
+        && hasUserProfile(userId);
+      allow delete: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(documentId)
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Terminal immutable audit records for benchmark evaluation runs
+    match /workspaces/{userId}/evaluationRuns/{runId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(runId)
+        && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId)
+        && existing().ownerId == request.auth.uid;
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(runId)
+        && isValidEvaluationRun(incoming())
+        && incoming().id == runId
+        && incoming().createdAt == request.time
+        && hasUserProfile(userId);
+      allow update, delete: if false;
+    }
+  }
+}

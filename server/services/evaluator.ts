@@ -208,6 +208,13 @@ export async function runBenchmarkEvaluation(organizationId: string) {
   const dataset = getLabeledEvaluationDataset();
   const provider = getExtractionProvider();
 
+  if (
+    provider.name === 'gemini' &&
+    (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'MY_GEMINI_API_KEY')
+  ) {
+    throw new Error('GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY in Settings > Secrets before running the live evaluation benchmark.');
+  }
+
   let totalFields = 0;
   let matchedFields = 0;
   let totalInvoices = 0;

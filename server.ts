@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -387,8 +388,9 @@ export function createApp() {
         res.status(404).json({ detail: 'Stored file missing.' });
         return;
       }
+      const safeHeaderName = path.basename(doc.filename).replace(/["\r\n]/g, '_');
       res.setHeader('Content-Type', doc.mime_type || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `inline; filename="${path.basename(doc.filename)}"`);
+      res.setHeader('Content-Disposition', `inline; filename="${safeHeaderName}"`);
       fs.createReadStream(abs).pipe(res);
     } catch {
       res.status(400).json({ detail: 'Invalid file path.' });
@@ -912,7 +914,9 @@ export function createApp() {
       });
       res.json(output);
     } catch (err) {
-      res.status(502).json({ detail: err instanceof Error ? err.message : 'Semantic search failed.' });
+      const msg = err instanceof Error ? err.message : 'Semantic search failed.';
+      const status = /GEMINI_API_KEY is not configured/i.test(msg) ? 503 : 502;
+      res.status(status).json({ detail: msg });
     }
   });
 
@@ -997,8 +1001,10 @@ export function createApp() {
       const report = await runBenchmarkEvaluation(req.user!.organization_id);
       res.status(201).json(report);
     } catch (err) {
-      res.status(502).json({
-        detail: err instanceof Error ? err.message : 'Evaluation run failed.',
+      const msg = err instanceof Error ? err.message : 'Evaluation run failed.';
+      const status = /GEMINI_API_KEY is not configured/i.test(msg) ? 503 : 502;
+      res.status(status).json({
+        detail: msg,
       });
     }
   });
