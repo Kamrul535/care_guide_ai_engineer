@@ -49,6 +49,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
         ocr_used = False
         avg_ocr_conf = None
         full_text = ""
+        image_parts = []
 
         if doc.file_type == "pdf":
             pages = PDFExtractionService.extract_pdf(
@@ -71,6 +72,8 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                     ocr_used = True
                     confs.append(ocr_res.confidence)
                     warnings.extend(ocr_res.quality_notes)
+                    if len(image_parts) < 4:
+                        image_parts.append((OCRService.render_pdf_page_png(file_path, pg.page_number), "image/png"))
                 doc_diagnostics["pages"].append({"page": pg.page_number, **diag})
                 page_objs.append(
                     DocumentPage(
@@ -96,6 +99,8 @@ def process_document_pipeline(self, document_id: str, job_id: str):
             warnings.extend(ocr_res.quality_notes)
             doc_diagnostics = {"pages": [{"page": 1, **ocr_res.preprocessing_diagnostics}], **ocr_res.preprocessing_diagnostics}
             full_text = f"[Page 1]\n{ocr_res.text}"
+            with open(file_path, "rb") as img_f:
+                image_parts.append((img_f.read(), doc.mime_type or "image/jpeg"))
             DocumentPage.objects.filter(document=doc).delete()
             DocumentPage.objects.create(
                 document=doc,
@@ -134,7 +139,12 @@ def process_document_pipeline(self, document_id: str, job_id: str):
 
         _set_stage("AI_PROCESSING", 55)
         provider = GeminiExtractionProvider()
-        extraction = provider.extract_invoice(full_text, doc.filename, ocr_confidence=avg_ocr_conf)
+        extraction = provider.extract_invoice(
+            full_text,
+            doc.filename,
+            ocr_confidence=avg_ocr_conf,
+            image_parts=image_parts or None,
+        )
         payload = extraction["payload"]
 
         with transaction.atomic():

@@ -145,12 +145,20 @@ class OCRService:
         return OCRService._run_tesseract(processed, notes, diagnostics)
 
     @staticmethod
+    def render_pdf_page_png(file_path: str, page_number: int, dpi: int = 180) -> bytes:
+        with fitz.open(file_path) as doc:
+            page = doc[page_number - 1]
+            pix = page.get_pixmap(dpi=dpi)
+            return pix.tobytes("png")
+
+    @staticmethod
     def _run_tesseract(gray_img: np.ndarray, notes: List[str], diagnostics: Dict[str, Any]) -> OCRResult:
-        data = pytesseract.image_to_data(gray_img, output_type=pytesseract.Output.DICT)
+        tess_cfg = "--oem 3 --psm 6"
+        data = pytesseract.image_to_data(gray_img, config=tess_cfg, output_type=pytesseract.Output.DICT)
         confs = [float(c) for c, w in zip(data.get("conf", []), data.get("text", [])) if w and w.strip() and float(c) >= 0]
         avg_conf = round((sum(confs) / len(confs)) / 100.0, 3) if confs else 0.0
         diagnostics["ocr_confidence"] = avg_conf
-        text = pytesseract.image_to_string(gray_img, config="--oem 3 --psm 6").strip()
+        text = pytesseract.image_to_string(gray_img, config=tess_cfg).strip()
         if avg_conf < 0.70:
             notes.append(f"Low OCR word confidence ({avg_conf * 100:.1f}%); flagged for manual verification.")
         return OCRResult(text=text, confidence=avg_conf, quality_notes=notes, preprocessing_diagnostics=diagnostics)
