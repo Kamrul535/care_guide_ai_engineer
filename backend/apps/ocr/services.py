@@ -18,13 +18,11 @@ class OCRResult:
 class ImagePreprocessingService:
     @staticmethod
     def _crop_dark_or_grey_borders(gray: np.ndarray) -> Tuple[np.ndarray, bool, Dict[str, int] | None]:
-        """Detect solid dark/grey scanner borders and crop cleanly to the document content region."""
         h, w = gray.shape[:2]
         if h < 40 or w < 40:
             return gray, False, None
 
-        # Detect pixels that are either part of white paper (>185) or dark ink (<115) compared to flat mid-grey scanner bezels,
-        # OR find bounding box after adaptive edge detection when outer rim is dark/grey.
+
         border_sample = np.concatenate([gray[0, :], gray[-1, :], gray[:, 0], gray[:, -1]])
         border_median = float(np.median(border_sample))
         if border_median > 235:
@@ -69,7 +67,7 @@ class ImagePreprocessingService:
         }
 
         h, w = img.shape[:2]
-        if w < 600 or h < 600:
+        if w < 1400 or h < 1400:
             diagnostics["upscaled"] = True
             diagnostics["scale_factor"] = 2.0
             img = cv2.resize(img, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
@@ -152,7 +150,7 @@ class OCRService:
         confs = [float(c) for c, w in zip(data.get("conf", []), data.get("text", [])) if w and w.strip() and float(c) >= 0]
         avg_conf = round((sum(confs) / len(confs)) / 100.0, 3) if confs else 0.0
         diagnostics["ocr_confidence"] = avg_conf
-        text = pytesseract.image_to_string(gray_img).strip()
+        text = pytesseract.image_to_string(gray_img, config="--oem 3 --psm 6").strip()
         if avg_conf < 0.70:
             notes.append(f"Low OCR word confidence ({avg_conf * 100:.1f}%); flagged for manual verification.")
         return OCRResult(text=text, confidence=avg_conf, quality_notes=notes, preprocessing_diagnostics=diagnostics)

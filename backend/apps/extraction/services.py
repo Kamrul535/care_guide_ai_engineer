@@ -6,6 +6,7 @@ from typing import List, Optional
 from django.conf import settings
 from google import genai
 from pydantic import BaseModel, Field
+from google.genai import types
 
 PROMPT_VERSION = "invoice-extraction-v2.2"
 
