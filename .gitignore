@@ -4,10 +4,13 @@ dist/
 coverage/
 .DS_Store
 *.log
+*.swp
 .env*
 !.env.example
 .data/
+.idea/
 uploads/
+backend/media/
 __pycache__/
 *.pyc
 .pytest_cache/

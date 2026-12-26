@@ -1,15 +1,21 @@
 import io
 import os
 from decimal import Decimal
+from unittest.mock import MagicMock
 import cv2
+import fitz
 import numpy as np
+import openpyxl
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from PIL import Image
+from rest_framework.test import APIClient
 from apps.cross_verification.services import CrossVerificationService
 from apps.documents.models import Document, ExtractedText
 from apps.documents.views import _percentile
-from apps.extraction.services import ExtractedInvoiceSchema, GEMINI_RESPONSE_SCHEMA
-from apps.ingestion.services import CorruptedFileError, FileValidationService
+from apps.extraction.services import ExtractedInvoiceSchema, GEMINI_RESPONSE_SCHEMA, GeminiExtractionProvider
+from apps.ingestion.services import CorruptedFileError, FileValidationService, PDFExtractionService
 from apps.ocr.services import ImagePreprocessingService
 from apps.spreadsheets.services import SpreadsheetService
 from apps.validation.models import Invoice, InvoiceLineItem, ValidationError
@@ -21,10 +27,33 @@ def test_file_magic_byte_validation_rejects_corrupt_pdf():
         FileValidationService.validate_extension_and_magic("bad.pdf", b"NOT_A_PDF_HEADER")
 
 
+def test_file_magic_byte_validation_rejects_missing_pdf_eof():
+    with pytest.raises(CorruptedFileError, match="EOF"):
+        FileValidationService.validate_extension_and_magic("trunc.pdf", b"%PDF-1.4\nGARBAGE_NO_TRAILER")
+
+
 def test_file_magic_byte_validation_accepts_valid_png():
     buf = io.BytesIO()
     Image.new("RGB", (100, 100), color=(255, 255, 255)).save(buf, format="PNG")
     assert FileValidationService.validate_extension_and_magic("scan.png", buf.getvalue()) == "image"
+
+
+def test_pdf_batch_extraction_handles_multipage_pdf(tmp_path):
+    pdf_path = tmp_path / "multipage.pdf"
+    doc = fitz.open()
+    for idx in range(1, 6):
+        page = doc.new_page()
+        page.insert_text((72, 72), f"INVOICE PAGE {idx}\nInvoice Number: INV-MP-{idx}\nTotal: 100.00 USD")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    progress_ticks = []
+    pages = PDFExtractionService.extract_pdf(str(pdf_path), batch_size=2, progress_cb=progress_ticks.append)
+    assert len(pages) == 5
+    assert pages[0].page_number == 1
+    assert "INV-MP-1" in pages[0].text
+    assert pages[4].page_number == 5
+    assert len(progress_ticks) == 3  # batches of 2, 2, 1
 
 
 def test_csv_delimiter_sniffing_uses_csv_filename_label(tmp_path):
@@ -36,8 +65,25 @@ def test_csv_delimiter_sniffing_uses_csv_filename_label(tmp_path):
     assert out.sheets[0].rows[0]["invoice_number"] == "INV-1"
 
 
+def test_xlsx_multisheet_parsing(tmp_path):
+    xlsx_path = tmp_path / "multi.xlsx"
+    wb = openpyxl.Workbook()
+    ws1 = wb.active
+    ws1.title = "Invoices_Summary"
+    ws1.append(["invoice_number", "supplier_name", "total"])
+    ws1.append(["INV-2026-1002", "Northwind Supplies", "990.00"])
+    ws2 = wb.create_sheet("LineItems")
+    ws2.append(["description", "line_total"])
+    ws2.append(["Server Rack", "900.00"])
+    wb.save(str(xlsx_path))
+
+    out = SpreadsheetService.parse_spreadsheet(str(xlsx_path), ".xlsx", filename="multi.xlsx")
+    assert len(out.sheets) == 2
+    assert [s.sheet_name for s in out.sheets] == ["Invoices_Summary", "LineItems"]
+    assert out.sheets[0].rows[0]["invoice_number"] == "INV-2026-1002"
+
+
 def test_opencv_preprocessing_logs_deskew_and_border_crop_separately():
-    # Create white document rotated ~3.5 degrees inside a grey scanner border
     canvas = np.full((700, 700, 3), 120, dtype=np.uint8)
     doc_area = np.full((520, 520, 3), 255, dtype=np.uint8)
     cv2.putText(doc_area, "INVOICE 2026-1003", (40, 120), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (15, 15, 15), 2)
@@ -52,7 +98,7 @@ def test_opencv_preprocessing_logs_deskew_and_border_crop_separately():
     assert diagnostics["deskew_applied"] is True
     assert abs(diagnostics["skew_angle_deg"]) > 0.35
     assert diagnostics["blur_laplacian_var"] > 60.0
-    assert notes == []  # Sharp scan should not mix preprocessing telemetry into warnings
+    assert notes == []
 
 
 def test_pydantic_schema_allows_null_missing_fields():
@@ -82,6 +128,19 @@ def test_gemini_response_schema_has_no_defaults():
     _assert_no_default(GEMINI_RESPONSE_SCHEMA)
 
 
+def test_ai_extraction_retry_failure_raises_runtime_error(monkeypatch):
+    with override_settings(GEMINI_API_KEY="test-key", GEMINI_MODEL="gemini-helium", GEMINI_FALLBACK_MODEL="gemini-3.5-flash-lite"):
+        provider = GeminiExtractionProvider()
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = RuntimeError("Upstream 503 unavailable")
+        provider.client = mock_client
+        monkeypatch.setattr("apps.extraction.services.time.sleep", lambda _s: None)
+
+        with pytest.raises(RuntimeError, match="Gemini extraction failed after retries"):
+            provider.extract_invoice("Invoice Number: ERR-1", "err.pdf")
+        assert mock_client.models.generate_content.call_count == 3
+
+
 def test_latency_percentile_calculation():
     vals = [100.0, 200.0, 300.0, 400.0, 1000.0]
     assert _percentile(vals, 0.50) == 300.0
@@ -108,10 +167,10 @@ def test_separate_subtotal_and_total_mismatch_customer_policy_and_cross_doc(db):
         invoice_number="INV-2026-1002",
         invoice_date="2026-12-01",
         supplier_name="Northwind Supplies",
-        customer_name=None,  # Missing customer_name -> ERROR by default org policy
-        subtotal=Decimal("950.00"),  # Lines sum to 900.00 -> SUBTOTAL_LINE_ITEMS_MISMATCH
+        customer_name=None,
+        subtotal=Decimal("950.00"),
         tax=Decimal("95.00"),
-        total=Decimal("1080.00"),  # 950 + 95 = 1045 != 1080 -> TOTAL_MISMATCH
+        total=Decimal("1080.00"),
         currency="USD",
     )
     InvoiceLineItem.objects.create(
@@ -124,7 +183,6 @@ def test_separate_subtotal_and_total_mismatch_customer_policy_and_cross_doc(db):
     assert by_code["MISSING_REQUIRED_FIELD"].severity == "error"
     assert by_code["MISSING_REQUIRED_FIELD"].actual_value == "null"
 
-    # Cross-document verification against ledger spreadsheet with conflicting INV-2026-1002 values
     sheet_doc = Document.objects.create(
         organization=org,
         filename="Invoices_Summary.xlsx",
@@ -174,9 +232,8 @@ def test_separate_subtotal_and_total_mismatch_customer_policy_and_cross_doc(db):
     cv = CrossVerificationService.verify_pdf_to_excel(org, None, doc1, sheet_doc, {})
     assert cv.status == "MISMATCH"
     cross_errors = ValidationError.objects.filter(document=doc1, rule_code="CROSS_DOCUMENT_MISMATCH")
-    assert cross_errors.count() >= 2  # subtotal + total conflicts
+    assert cross_errors.count() >= 2
 
-    # Cross-file PDF duplicate detection
     doc2 = Document.objects.create(
         organization=org,
         filename="inv_dup.pdf",
@@ -202,10 +259,194 @@ def test_separate_subtotal_and_total_mismatch_customer_policy_and_cross_doc(db):
     assert any(i.rule_code == "DUPLICATE_INVOICE_CROSS_FILE" for i in issues2)
 
 
+@pytest.mark.django_db
+def test_api_endpoints_end_to_end_and_org_isolation(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.documents.views.process_document_pipeline.delay", lambda *_args, **_kwargs: None)
+
+    with override_settings(MEDIA_ROOT=str(tmp_path)):
+        client_a = APIClient()
+        reg_a = client_a.post(
+            "/api/auth/register/",
+            {
+                "email": "alice@acme-ops.com",
+                "password": "StrongPassword123!",
+                "full_name": "Alice Ops",
+                "organization_name": "Acme Ops",
+            },
+            format="json",
+        )
+        assert reg_a.status_code == 201
+        client_a.credentials(HTTP_AUTHORIZATION=f"Bearer {reg_a.data['access']}")
+
+        me_res = client_a.get("/api/auth/me/")
+        assert me_res.status_code == 200
+        assert me_res.data["organization"]["name"] == "Acme Ops"
+
+        # Upload 1 valid PDF + 1 corrupted PDF simultaneously
+        pdf_buf = io.BytesIO()
+        pdf_doc = fitz.open()
+        pdf_doc.new_page().insert_text((72, 72), "Invoice INV-API-1\nTotal: 110.00 USD")
+        pdf_doc.save(pdf_buf)
+        pdf_doc.close()
+
+        valid_file = SimpleUploadedFile("valid_invoice.pdf", pdf_buf.getvalue(), content_type="application/pdf")
+        corrupt_file = SimpleUploadedFile("corrupt.pdf", b"%PDF-1.4\nGARBAGE_NO_EOF", content_type="application/pdf")
+        up_res = client_a.post("/api/documents/upload/", {"files": [valid_file, corrupt_file]}, format="multipart")
+        assert up_res.status_code == 202
+        uploaded = up_res.data["uploaded"]
+        assert uploaded[0]["accepted"] is True
+        assert uploaded[0]["status"] == "QUEUED"
+        assert uploaded[1]["accepted"] is False
+        assert uploaded[1]["status"] == "CORRUPTED_FILE"
+        assert uploaded[1]["dead_letter"] is True
+
+        valid_doc_id = uploaded[0]["document_id"]
+        dlq_job_id = uploaded[1]["job_id"]
+
+        # Verify DLQ listing + retry + discard endpoints
+        jobs_res = client_a.get("/api/processing/")
+        assert jobs_res.status_code == 200
+        assert jobs_res.data["dead_letter_count"] >= 1
+
+        retry_res = client_a.post(f"/api/processing/{dlq_job_id}/retry/")
+        assert retry_res.status_code == 202
+        discard_res = client_a.post(f"/api/processing/{dlq_job_id}/discard/")
+        assert discard_res.status_code == 200
+        assert discard_res.data["status"] == "DISCARDED"
+
+        # Attach Invoice to valid document, test manual correction + audit log + approve + keyword search
+        doc_obj = Document.objects.get(id=valid_doc_id)
+        inv = Invoice.objects.create(
+            document=doc_obj,
+            organization=doc_obj.organization,
+            invoice_number="INV-API-1",
+            invoice_date="2026-12-20",
+            supplier_name="Acme Vendor",
+            customer_name=None,
+            subtotal=Decimal("100.00"),
+            tax=Decimal("10.00"),
+            total=Decimal("110.00"),
+            currency="USD",
+        )
+        InvoiceLineItem.objects.create(
+            invoice=inv, line_order=0, description="License", quantity=Decimal("1"), unit_price=Decimal("100.00"), line_total=Decimal("100.00")
+        )
+
+        patch_res = client_a.patch(
+            f"/api/reviews/{valid_doc_id}/correct/",
+            {"customer_name": "Acme Ops", "reason": "Filled blank customer field from PO"},
+            format="json",
+        )
+        assert patch_res.status_code == 200
+        assert patch_res.data["validation_errors"] == []
+
+        approve_res = client_a.post(f"/api/reviews/{valid_doc_id}/approve/")
+        assert approve_res.status_code == 200
+        assert approve_res.data["status"] == "APPROVED"
+
+        search_res = client_a.get("/api/search/keyword/?q=INV-API-1")
+        assert search_res.status_code == 200
+        assert search_res.data["count"] == 1
+
+        audit_res = client_a.get("/api/audit-logs/")
+        assert audit_res.status_code == 200
+        actions = {a["action"] for a in audit_res.data["results"]}
+        assert {"DOCUMENT_UPLOADED", "DOCUMENT_CORRUPTED", "INVOICE_MANUALLY_CORRECTED", "INVOICE_APPROVED"}.issubset(actions)
+
+        # Organization isolation check: User B in Org B must get 404 for Org A's document
+        client_b = APIClient()
+        reg_b = client_b.post(
+            "/api/auth/register/",
+            {
+                "email": "bob@other-org.com",
+                "password": "StrongPassword123!",
+                "full_name": "Bob Other",
+                "organization_name": "Other Org",
+            },
+            format="json",
+        )
+        assert reg_b.status_code == 201
+        client_b.credentials(HTTP_AUTHORIZATION=f"Bearer {reg_b.data['access']}")
+        iso_res = client_b.get(f"/api/documents/{valid_doc_id}/")
+        assert iso_res.status_code == 404
+
+
+@pytest.mark.django_db
+def test_evaluation_endpoint_computes_metrics_with_mocked_ai(monkeypatch):
+    class _FakeProvider:
+        def extract_invoice(self, raw_text, _filename):
+            if "INV-2026-101" in raw_text:
+                data = {
+                    "invoice_number": "INV-2026-101",
+                    "invoice_date": "2026-11-15",
+                    "supplier_name": "Horizon Cloud Ltd",
+                    "customer_name": "Acme Financial Ops",
+                    "subtotal": 1200.0,
+                    "tax": 180.0,
+                    "total": 1380.0,
+                    "currency": "USD",
+                }
+            elif "VTX-9004" in raw_text:
+                data = {
+                    "invoice_number": "VTX-9004",
+                    "invoice_date": "2026-11-20",
+                    "supplier_name": "Vertex Hardware Corp",
+                    "customer_name": "Acme Financial Ops",
+                    "subtotal": 2000.0,
+                    "tax": 200.0,
+                    "total": 2500.0,
+                    "currency": "USD",
+                }
+            elif "CSV-4410" in raw_text:
+                data = {
+                    "invoice_number": "CSV-4410",
+                    "invoice_date": "2026-12-01",
+                    "supplier_name": "Nordic Logistics AS",
+                    "customer_name": None,
+                    "subtotal": 1200.0,
+                    "tax": None,
+                    "total": 1200.0,
+                    "currency": "EUR",
+                }
+            else:
+                data = {
+                    "invoice_number": "XLS-772",
+                    "invoice_date": "2026-12-05",
+                    "supplier_name": "Apex Paper Co",
+                    "customer_name": "Acme Financial Ops",
+                    "subtotal": 500.0,
+                    "tax": 50.0,
+                    "total": 550.0,
+                    "currency": "USD",
+                }
+            return {"payload": ExtractedInvoiceSchema.model_validate(data)}
+
+    monkeypatch.setattr("apps.documents.views.GeminiExtractionProvider", _FakeProvider)
+
+    client = APIClient()
+    reg = client.post(
+        "/api/auth/register/",
+        {
+            "email": "eval@acme.com",
+            "password": "StrongPassword123!",
+            "full_name": "Eval User",
+            "organization_name": "Eval Org",
+        },
+        format="json",
+    )
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {reg.data['access']}")
+    res = client.post("/api/evaluation/run/")
+    assert res.status_code == 201
+    assert res.data["sample_count"] == 5
+    assert res.data["precision"] == 1.0
+    assert res.data["recall"] == 1.0
+    assert res.data["validation_accuracy"] == 1.0
+    assert res.data["success_rate"] == 1.0
+    assert "n=5" in res.data["sample_limitation_note"]
+
+
 @pytest.mark.skipif(not os.environ.get("RUN_LIVE_AI_TESTS"), reason="Set RUN_LIVE_AI_TESTS=1 for live Gemini integration tests")
 def test_live_gemini_extraction_integration():
-    from apps.extraction.services import GeminiExtractionProvider
-
     provider = GeminiExtractionProvider()
     res = provider.extract_invoice("Invoice Number: LIVE-001\nSupplier: Demo Ltd\nSubtotal: 100.00\nTax: 10.00\nTotal: 110.00 USD", "live.pdf")
     assert res["payload"].invoice_number == "LIVE-001"

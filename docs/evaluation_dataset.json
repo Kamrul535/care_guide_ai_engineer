@@ -34,7 +34,7 @@
   {
     "id": "eval-missing-field-csv-03",
     "filename": "missing_tax_vendor.csv",
-    "raw_text": "[Sheet: Sheet1]\nHeaders: invoice_number | invoice_date | supplier_name | description | quantity | unit_price | line_total | subtotal | total | currency\nRow 2: invoice_number=CSV-4410 | invoice_date=2026-12-01 | supplier_name=Nordic Logistics AS | description=Freight Forwarding | quantity=3 | unit_price=400.00 | line_total=1200.00 | subtotal=1200.00 | total=1200.00 | currency=EUR",
+    "raw_text": "[Sheet: CSV (missing_tax_vendor.csv)]\nHeaders: invoice_number | invoice_date | supplier_name | description | quantity | unit_price | line_total | subtotal | total | currency\nRow 2: invoice_number=CSV-4410 | invoice_date=2026-12-01 | supplier_name=Nordic Logistics AS | description=Freight Forwarding | quantity=3 | unit_price=400.00 | line_total=1200.00 | subtotal=1200.00 | total=1200.00 | currency=EUR",
     "expected_validation_flag": true,
     "ground_truth": {
       "invoice_number": "CSV-4410",
