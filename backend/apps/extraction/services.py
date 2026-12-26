@@ -154,7 +154,11 @@ class GeminiExtractionProvider(BaseExtractionProvider):
     def embed_text(self, text: str) -> List[float]:
         if not text.strip():
             return []
-        res = self.client.models.embed_content(model=self.embedding_model, contents=text[:8000])
+        res = self.client.models.embed_content(
+            model=self.embedding_model,
+            contents=text[:8000],
+            config={"output_dimensionality": 768},
+        )
         return list(res.embeddings[0].values)
 
     @staticmethod
