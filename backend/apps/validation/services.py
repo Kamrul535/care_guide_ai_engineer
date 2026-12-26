@@ -192,12 +192,14 @@ class FinancialValidationService:
                 )
 
         # Rule 2: Subtotal + Tax - Discount + Additional Charges vs Total (separate TOTAL_MISMATCH rule)
-        if invoice.subtotal is not None and invoice.total is not None:
-            tax = invoice.tax or Decimal("0.00")
-            discount = invoice.discount or Decimal("0.00")
-            charges = invoice.additional_charges or Decimal("0.00")
-            expected_total = invoice.subtotal + tax - discount + charges
-            total_diff = invoice.total - expected_total
+        subtotal_dec = _parse_decimal(invoice.subtotal)
+        total_dec = _parse_decimal(invoice.total)
+        if subtotal_dec is not None and total_dec is not None:
+            tax = _parse_decimal(invoice.tax) or Decimal("0.00")
+            discount = _parse_decimal(invoice.discount) or Decimal("0.00")
+            charges = _parse_decimal(invoice.additional_charges) or Decimal("0.00")
+            expected_total = subtotal_dec + tax - discount + charges
+            total_diff = total_dec - expected_total
             if abs(total_diff) > tolerance:
                 issues.append(
                     ValidationError(
@@ -207,10 +209,10 @@ class FinancialValidationService:
                         severity="error",
                         field_name="total",
                         expected_value=str(expected_total),
-                        actual_value=str(invoice.total),
+                        actual_value=str(total_dec),
                         difference_value=str(total_diff),
                         page_reference=1,
-                        message=f"Subtotal ({invoice.subtotal}) + Tax ({tax}) - Discount ({discount}) + Charges ({charges}) = {expected_total}, extracted {invoice.total} (diff {total_diff}).",
+                        message=f"Subtotal ({subtotal_dec}) + Tax ({tax}) - Discount ({discount}) + Charges ({charges}) = {expected_total}, extracted {total_dec} (diff {total_diff}).",
                     )
                 )
 

@@ -89,29 +89,44 @@ class ImagePreprocessingService:
         clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         enhanced = clahe.apply(denoised)
 
-        # Deskew tilted scan using Otsu binarization foreground coordinates
-        _, otsu = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-        coords = np.column_stack(np.where(otsu > 0))
-        if len(coords) > 100:
-            angle = float(cv2.minAreaRect(coords)[-1])
-            if angle < -45.0:
-                angle = -(90.0 + angle)
-            else:
-                angle = -angle
-            if 0.35 < abs(angle) < 18.0:
-                (eh, ew) = enhanced.shape[:2]
-                center = (ew // 2, eh // 2)
-                matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
-                enhanced = cv2.warpAffine(
-                    enhanced,
-                    matrix,
-                    (ew, eh),
-                    flags=cv2.INTER_CUBIC,
-                    borderMode=cv2.BORDER_CONSTANT,
-                    borderValue=255,
-                )
-                diagnostics["deskew_applied"] = True
-                diagnostics["skew_angle_deg"] = round(angle, 2)
+        # Deskew tilted scan:
+        # - When a dark/grey scanner border was cropped, the 4 corner triangles may still be grey/dark,
+        #   so measure the tilt directly from the bright paper contour instead of corner pixels.
+        # - Otherwise measure the tilt from Otsu-binarized ink pixels using (x, y) coordinates.
+        angle = 0.0
+        if border_cropped:
+            _, page_mask = cv2.threshold(gray, 190, 255, cv2.THRESH_BINARY)
+            contours, _ = cv2.findContours(page_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if contours:
+                largest = max(contours, key=cv2.contourArea)
+                if cv2.contourArea(largest) > (gray.shape[0] * gray.shape[1] * 0.25):
+                    angle = float(cv2.minAreaRect(largest)[-1])
+        else:
+            _, otsu = cv2.threshold(enhanced, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+            pts = cv2.findNonZero(otsu)
+            if pts is not None and len(pts) > 100:
+                angle = float(cv2.minAreaRect(pts)[-1])
+
+        # Normalize angle for OpenCV 3 ([-90, 0)) and OpenCV 4.5+ ((0, 90]) into [-45, 45]
+        if angle < -45.0:
+            angle = 90.0 + angle
+        elif angle > 45.0:
+            angle = angle - 90.0
+
+        if 0.35 < abs(angle) < 18.0:
+            (eh, ew) = enhanced.shape[:2]
+            center = (ew // 2, eh // 2)
+            matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
+            enhanced = cv2.warpAffine(
+                enhanced,
+                matrix,
+                (ew, eh),
+                flags=cv2.INTER_CUBIC,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=255,
+            )
+            diagnostics["deskew_applied"] = True
+            diagnostics["skew_angle_deg"] = round(angle, 2)
 
         return enhanced, notes, diagnostics
 

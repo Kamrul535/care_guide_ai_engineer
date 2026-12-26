@@ -33,6 +33,7 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.dev
     volumes:
       - ./backend:/app
+      - ./docs:/docs:ro
       - media_data:/app/media
     ports:
       - "8001:8000"
@@ -50,6 +51,7 @@ services:
       DJANGO_SETTINGS_MODULE: config.settings.dev
     volumes:
       - ./backend:/app
+      - ./docs:/docs:ro
       - media_data:/app/media
     depends_on:
       postgres:

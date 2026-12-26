@@ -338,7 +338,11 @@ def test_api_endpoints_end_to_end_and_org_isolation(tmp_path, monkeypatch):
             format="json",
         )
         assert patch_res.status_code == 200
-        assert patch_res.data["validation_errors"] == []
+        assert patch_res.data["requires_manual_review"] is False
+        assert patch_res.data["issues_count"] == 0
+        val_res = client_a.get(f"/api/documents/{valid_doc_id}/validation/")
+        assert val_res.status_code == 200
+        assert val_res.data["issues"] == []
 
         approve_res = client_a.post(f"/api/reviews/{valid_doc_id}/approve/")
         assert approve_res.status_code == 200

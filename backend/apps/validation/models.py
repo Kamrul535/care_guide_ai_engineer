@@ -1,4 +1,5 @@
 import uuid
+from decimal import Decimal
 from django.db import models
 
 
@@ -12,8 +13,8 @@ class Invoice(models.Model):
     customer_name = models.CharField(max_length=255, null=True, blank=True)
     subtotal = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     tax = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
-    discount = models.DecimalField(max_digits=14, decimal_places=2, default="0.00")
-    additional_charges = models.DecimalField(max_digits=14, decimal_places=2, default="0.00")
+    discount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
+    additional_charges = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal("0.00"))
     total = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True, db_index=True)
     currency = models.CharField(max_length=10, null=True, blank=True, db_index=True)
     confidence_score = models.FloatField(default=0.0)

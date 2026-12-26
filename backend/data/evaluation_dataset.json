@@ -1,0 +1,73 @@
+[
+  {
+    "id": "eval-clean-pdf-01",
+    "filename": "acme_cloud_inv_2026_101.pdf",
+    "raw_text": "INVOICE\nInvoice Number: INV-2026-101\nInvoice Date: 2026-11-15\nSupplier: Horizon Cloud Ltd\nCustomer: Acme Financial Ops\nCurrency: USD\n1. Compute Cluster Hosting | Qty: 2 | Unit Price: 500.00 | Line Total: 1000.00\n2. Managed PostgreSQL Storage | Qty: 1 | Unit Price: 200.00 | Line Total: 200.00\nSubtotal: 1200.00\nTax: 180.00\nTotal: 1380.00",
+    "expected_validation_flag": false,
+    "ground_truth": {
+      "invoice_number": "INV-2026-101",
+      "invoice_date": "2026-11-15",
+      "supplier_name": "Horizon Cloud Ltd",
+      "customer_name": "Acme Financial Ops",
+      "subtotal": 1200.0,
+      "tax": 180.0,
+      "total": 1380.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "id": "eval-math-mismatch-pdf-02",
+    "filename": "vertex_hardware_mismatch.pdf",
+    "raw_text": "COMMERCIAL INVOICE\nInvoice Number: VTX-9004\nInvoice Date: 2026-11-20\nSupplier: Vertex Hardware Corp\nCustomer: Acme Financial Ops\nCurrency: USD\nItem: Workstation Laptop | Qty: 2 | Unit Price: 1000.00 | Line Total: 2000.00\nSubtotal: 2000.00\nTax: 200.00\nTotal: 2500.00",
+    "expected_validation_flag": true,
+    "ground_truth": {
+      "invoice_number": "VTX-9004",
+      "invoice_date": "2026-11-20",
+      "supplier_name": "Vertex Hardware Corp",
+      "customer_name": "Acme Financial Ops",
+      "subtotal": 2000.0,
+      "tax": 200.0,
+      "total": 2500.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "id": "eval-missing-field-csv-03",
+    "filename": "missing_tax_vendor.csv",
+    "raw_text": "[Sheet: CSV (missing_tax_vendor.csv)]\nHeaders: invoice_number | invoice_date | supplier_name | description | quantity | unit_price | line_total | subtotal | total | currency\nRow 2: invoice_number=CSV-4410 | invoice_date=2026-12-01 | supplier_name=Nordic Logistics AS | description=Freight Forwarding | quantity=3 | unit_price=400.00 | line_total=1200.00 | subtotal=1200.00 | total=1200.00 | currency=EUR",
+    "expected_validation_flag": true,
+    "ground_truth": {
+      "invoice_number": "CSV-4410",
+      "invoice_date": "2026-12-01",
+      "supplier_name": "Nordic Logistics AS",
+      "customer_name": null,
+      "subtotal": 1200.0,
+      "tax": null,
+      "total": 1200.0,
+      "currency": "EUR"
+    }
+  },
+  {
+    "id": "eval-multisheet-xlsx-04",
+    "filename": "office_supply_multisheet.xlsx",
+    "raw_text": "[Sheet: Summary]\nHeaders: Invoice Number | Invoice Date | Supplier | Customer | Subtotal | Tax | Total | Currency\nRow 2: Invoice Number=XLS-772 | Invoice Date=2026-12-05 | Supplier=Apex Paper Co | Customer=Acme Financial Ops | Subtotal=500 | Tax=50 | Total=550 | Currency=USD\n\n[Sheet: LineItems]\nHeaders: Description | Quantity | Unit Price | Line Total\nRow 2: Description=A4 Archival Paper Case | Quantity=10 | Unit Price=50 | Line Total=500",
+    "expected_validation_flag": false,
+    "ground_truth": {
+      "invoice_number": "XLS-772",
+      "invoice_date": "2026-12-05",
+      "supplier_name": "Apex Paper Co",
+      "customer_name": "Acme Financial Ops",
+      "subtotal": 500.0,
+      "tax": 50.0,
+      "total": 550.0,
+      "currency": "USD"
+    }
+  },
+  {
+    "id": "eval-corrupt-pdf-05",
+    "filename": "corrupted_payload.pdf",
+    "corrupt": true,
+    "expected_validation_flag": false,
+    "raw_text": ""
+  }
+]

@@ -31,9 +31,13 @@ def main():
     from apps.extraction.services import GeminiExtractionProvider
     from apps.ingestion.services import CorruptedFileError, FileValidationService
 
-    dataset_path = Path(__file__).resolve().parent.parent.parent / "docs" / "evaluation_dataset.json"
-    if not dataset_path.exists():
-        print("Labeled dataset not found at", dataset_path)
+    candidates = [
+        Path(__file__).resolve().parent.parent.parent / "docs" / "evaluation_dataset.json",
+        Path(__file__).resolve().parent.parent / "data" / "evaluation_dataset.json",
+    ]
+    dataset_path = next((p for p in candidates if p.exists()), None)
+    if not dataset_path:
+        print("Labeled dataset not found in:", [str(p) for p in candidates])
         return
 
     samples = json.loads(dataset_path.read_text(encoding="utf-8"))

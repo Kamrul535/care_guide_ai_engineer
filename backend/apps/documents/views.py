@@ -317,13 +317,16 @@ class ProcessingJobListView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        qs = ProcessingJob.objects.filter(organization=request.user.organization).select_related("document")
+        base_qs = ProcessingJob.objects.filter(organization=request.user.organization).select_related("document")
+        dlq_count = base_qs.filter(Q(is_dead_letter=True) | Q(status="DEAD_LETTER") | Q(document__status="CORRUPTED_FILE")).count()
+        qs = base_qs
         if request.query_params.get("dead_letter") == "true":
             qs = qs.filter(Q(is_dead_letter=True) | Q(status="DEAD_LETTER") | Q(document__status="CORRUPTED_FILE"))
         if st := request.query_params.get("status"):
             qs = qs.filter(status=st)
         return Response(
             {
+                "dead_letter_count": dlq_count,
                 "results": [
                     {
                         "id": str(j.id),
@@ -342,7 +345,7 @@ class ProcessingJobListView(APIView):
                         "completed_at": j.completed_at,
                     }
                     for j in qs[:100]
-                ]
+                ],
             }
         )
 
@@ -685,8 +688,12 @@ class EvaluationRunView(APIView):
         )
 
     def post(self, request):
-        dataset_path = Path(__file__).resolve().parents[3] / "docs" / "evaluation_dataset.json"
-        if not dataset_path.exists():
+        candidates = [
+            Path(__file__).resolve().parents[3] / "docs" / "evaluation_dataset.json",
+            Path(__file__).resolve().parents[2] / "data" / "evaluation_dataset.json",
+        ]
+        dataset_path = next((p for p in candidates if p.exists()), None)
+        if not dataset_path:
             return Response({"detail": "Labeled evaluation dataset missing."}, status=status.HTTP_404_NOT_FOUND)
 
         samples = json.loads(dataset_path.read_text(encoding="utf-8"))

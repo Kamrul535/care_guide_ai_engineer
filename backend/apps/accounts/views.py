@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import transaction
 from django.utils.text import slugify
 from rest_framework import serializers, status
@@ -102,7 +103,9 @@ class MeView(APIView):
 
 
 class OrganizationSettingsSerializer(serializers.Serializer):
-    rounding_tolerance = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, required=False)
+    rounding_tolerance = serializers.DecimalField(
+        max_digits=8, decimal_places=2, min_value=Decimal("0"), required=False
+    )
     missing_customer_severity = serializers.ChoiceField(choices=["error", "warning"], required=False)
     max_upload_mb = serializers.IntegerField(min_value=1, max_value=500, required=False)
     pdf_batch_size = serializers.IntegerField(min_value=1, max_value=200, required=False)
