@@ -92,11 +92,36 @@ def main():
                     fn += 1
 
             val_total += 1
-            sub_v = float(payload.get("subtotal") or 0)
-            tax_v = float(payload.get("tax") or 0)
-            tot_v = float(payload.get("total") or 0)
-            has_mismatch = abs((sub_v + tax_v) - tot_v) > 0.02
-            if has_mismatch == ("mismatch" in sample["id"]):
+            sub_raw = payload.get("subtotal")
+            tax_raw = payload.get("tax")
+            tot_raw = payload.get("total")
+            disc_raw = payload.get("discount") or 0
+            chg_raw = payload.get("additional_charges") or 0
+            sub_v = float(sub_raw or 0)
+            tax_v = float(tax_raw or 0)
+            tot_v = float(tot_raw or 0)
+            has_math_mismatch = (
+                sub_raw is not None
+                and tot_raw is not None
+                and abs((sub_v + tax_v - float(disc_raw) + float(chg_raw)) - tot_v) > 0.02
+            )
+            has_negative = any(
+                v is not None and float(v) < 0 for v in (sub_raw, tax_raw, tot_raw)
+            )
+            required_keys = (
+                "invoice_number",
+                "invoice_date",
+                "supplier_name",
+                "customer_name",
+                "currency",
+                "subtotal",
+                "tax",
+                "total",
+            )
+            has_missing = any(payload.get(k) in (None, "") for k in required_keys)
+            predicted_flag = has_math_mismatch or has_negative or has_missing
+            expected_flag = bool(sample.get("expected_validation_flag", "mismatch" in sample["id"]))
+            if predicted_flag == expected_flag:
                 val_correct += 1
 
             succeeded += 1

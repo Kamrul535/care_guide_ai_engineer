@@ -6,6 +6,32 @@ from apps.extraction.services import GeminiExtractionProvider
 from apps.search.models import DocumentEmbedding
 
 
+def chunk_document_text(
+    header_prefix: str,
+    full_text: str,
+    chunk_size: int = 1800,
+    overlap: int = 150,
+    max_chunks: int = 25,
+) -> list[str]:
+    """Splits large extracted text (e.g. multi-hundred/1000-page PDFs) into bounded overlapping chunks."""
+    clean_text = (full_text or "").strip()
+    prefix = (header_prefix or "").strip()
+    if not clean_text:
+        return [prefix] if prefix else []
+
+    chunks: list[str] = []
+    step = max(200, chunk_size - overlap)
+    idx = 0
+    while idx < len(clean_text) and len(chunks) < max_chunks:
+        body = clean_text[idx : idx + chunk_size]
+        text_part = f"{prefix}\n{body}" if (idx == 0 and prefix) else body
+        chunks.append(text_part)
+        if idx + chunk_size >= len(clean_text):
+            break
+        idx += step
+    return chunks
+
+
 class SearchService:
     @staticmethod
     def keyword_search(organization, params: dict):
@@ -50,10 +76,23 @@ class SearchService:
     def semantic_search(organization, query_text: str, currency: str | None = None, supplier: str | None = None, limit: int = 15):
         provider = GeminiExtractionProvider()
         query_vec = provider.embed_text(query_text)
+        if not query_vec:
+            return []
+
         qs = DocumentEmbedding.objects.filter(organization=organization).select_related("document", "document__invoice")
         if currency:
             qs = qs.filter(document__invoice__currency__iexact=currency)
         if supplier:
             qs = qs.filter(document__invoice__supplier_name__icontains=supplier)
 
-        return qs.annotate(distance=CosineDistance("embedding", query_vec)).order_by("distance")[:limit]
+        raw_hits = qs.annotate(distance=CosineDistance("embedding", query_vec)).order_by("distance")[: limit * 3]
+        deduped = []
+        seen_docs = set()
+        for hit in raw_hits:
+            if hit.document_id in seen_docs:
+                continue
+            seen_docs.add(hit.document_id)
+            deduped.append(hit)
+            if len(deduped) >= limit:
+                break
+        return deduped

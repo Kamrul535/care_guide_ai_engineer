@@ -449,6 +449,29 @@ def test_evaluation_endpoint_computes_metrics_with_mocked_ai(monkeypatch):
     assert "n=5" in res.data["sample_limitation_note"]
 
 
+def test_multi_chunk_document_text_handles_large_documents():
+    from apps.search.services import chunk_document_text
+
+    large_text = ("Page entry line item details. " * 400).strip()
+    chunks = chunk_document_text("inv.pdf | Supplier | INV-1", large_text, chunk_size=1800, overlap=150, max_chunks=25)
+    assert 2 <= len(chunks) <= 25
+    assert chunks[0].startswith("inv.pdf | Supplier | INV-1\n")
+
+    huge_text = "A" * 100000
+    capped = chunk_document_text("hdr", huge_text, chunk_size=1800, overlap=150, max_chunks=25)
+    assert len(capped) == 25
+
+
+@pytest.mark.django_db
+def test_semantic_search_returns_empty_gracefully_when_embedding_unavailable(monkeypatch):
+    from apps.organizations.models import Organization
+    from apps.search.services import SearchService
+
+    org = Organization.objects.create(name="Search Org", slug="search-org")
+    monkeypatch.setattr("apps.extraction.services.GeminiExtractionProvider.embed_text", lambda _self, _t: None)
+    assert SearchService.semantic_search(org, "workstation invoice") == []
+
+
 @pytest.mark.skipif(not os.environ.get("RUN_LIVE_AI_TESTS"), reason="Set RUN_LIVE_AI_TESTS=1 for live Gemini integration tests")
 def test_live_gemini_extraction_integration():
     provider = GeminiExtractionProvider()

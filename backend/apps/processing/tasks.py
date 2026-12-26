@@ -11,6 +11,7 @@ from apps.ingestion.services import CorruptedFileError, PDFExtractionService
 from apps.ocr.services import OCRService
 from apps.processing.models import ProcessingJob
 from apps.search.models import DocumentEmbedding
+from apps.search.services import chunk_document_text
 from apps.spreadsheets.services import SpreadsheetService
 from apps.validation.models import Invoice, InvoiceLineItem, ValidationError
 from apps.validation.services import FinancialValidationService
@@ -210,17 +211,26 @@ def process_document_pipeline(self, document_id: str, job_id: str):
             CrossVerificationService.auto_cross_verify_invoice(doc)
 
         _set_stage("INDEXING", 90)
-        vec = provider.embed_text(f"{doc.filename}\n{payload.supplier_name}\n{payload.invoice_number}\n{full_text[:3500]}")
-        if vec:
-            DocumentEmbedding.objects.filter(document=doc).delete()
-            DocumentEmbedding.objects.create(
-                document=doc,
-                organization=doc.organization,
-                chunk_index=0,
-                chunk_text=full_text[:2000],
-                embedding=vec,
-                model_name=provider.embedding_model,
+        header_ctx = f"{doc.filename} | {payload.supplier_name or ''} | {payload.invoice_number or ''}"
+        chunks = chunk_document_text(header_ctx, full_text, chunk_size=1800, overlap=150, max_chunks=25)
+        embedding_rows = []
+        for idx, chunk_str in enumerate(chunks):
+            vec = provider.embed_text(chunk_str)
+            if not vec:
+                continue
+            embedding_rows.append(
+                DocumentEmbedding(
+                    document=doc,
+                    organization=doc.organization,
+                    chunk_index=idx,
+                    chunk_text=chunk_str[:2000],
+                    embedding=vec,
+                    model_name=provider.embedding_model,
+                )
             )
+        if embedding_rows:
+            DocumentEmbedding.objects.filter(document=doc).delete()
+            DocumentEmbedding.objects.bulk_create(embedding_rows)
 
         total_issues = ValidationError.objects.filter(document=doc).count()
         final_status = "NEEDS_REVIEW" if (total_issues > 0 or warnings) else "COMPLETED"

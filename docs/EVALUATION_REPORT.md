@@ -17,17 +17,18 @@ Both the CLI evaluation script (`backend/scripts/evaluate_dataset.py`) and the D
 | :--- | :--- |
 | **Precision / Recall / F1** | Field-level exact match `TP / (TP + FP)` and `TP / (TP + FN)` across ground-truth invoice headers |
 | **Exact Field Accuracy** | Fraction of ground-truth header fields matching extracted values within `Decimal` tolerance (`0.02`) |
-| **Validation Accuracy** | Accuracy on deterministic rule classification (math mismatch & `CORRUPTED_FILE`) |
+| **Validation Accuracy** | Accuracy on deterministic rule classification (math mismatch, negative amounts, missing required fields, and `CORRUPTED_FILE`) |
 | **p50 & p95 Processing Latency (ms)** | Median and 95th percentile per-sample execution time |
 | **Success Rate / Failure Rate** | Proportion of evaluation fixtures completing cleanly vs erroring unexpectedly |
 | **Sample Size Limitation** | Explicit disclosure persisted in `EvaluationRun.sample_limitation_note` noting `n=5` synthetic benchmark fixtures |
 
 ## 3. Reproducing Automated Tests & Live Evaluation Metrics
 
-Run both commands inside the Docker Compose backend container (where PostgreSQL `pgvector`, Redis, PyMuPDF, OpenCV, Tesseract, and `GEMINI_API_KEY` are live) and attach the output before final submission:
+Run these commands inside the Docker Compose backend container (where PostgreSQL `pgvector`, Redis, PyMuPDF, OpenCV, Tesseract, and `GEMINI_API_KEY` are live) and attach the output before final submission:
 
 ```bash
 docker compose exec backend pytest -v
+docker compose exec -e RUN_LIVE_AI_TESTS=1 backend pytest -v
 docker compose exec backend python scripts/evaluate_dataset.py
 ```
 
