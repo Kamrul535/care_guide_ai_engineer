@@ -7,6 +7,20 @@ import { useForm } from "react-hook-form";
 import { loginSchema, registerSchema, type LoginValues, type RegisterValues } from "@/schemas/invoice";
 import { apiClient, setTokens } from "@/services/api";
 
+function extractApiError(err: unknown, fallback: string): string {
+  const data = (err as { response?: { data?: unknown } })?.response?.data;
+  if (!data) return fallback;
+  if (typeof data === "object" && data !== null) {
+    const record = data as Record<string, unknown>;
+    if (typeof record.detail === "string") return record.detail;
+    const msgs = Object.entries(record)
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join(" | ");
+  }
+  return fallback;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -22,8 +36,7 @@ export default function LoginPage() {
       setTokens(res.data.access, res.data.refresh);
       router.push("/dashboard");
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(detail || "Invalid email or password, or Django backend unavailable.");
+      setError(extractApiError(err, "Invalid email or password, or Django backend unavailable."));
     }
   };
 
@@ -34,8 +47,7 @@ export default function LoginPage() {
       setTokens(res.data.access, res.data.refresh);
       router.push("/dashboard");
     } catch (err: unknown) {
-      const detail = (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail;
-      setError(detail || "Registration failed. Verify fields and ensure Django backend is running.");
+      setError(extractApiError(err, "Registration failed. Verify fields and ensure Django backend is running."));
     }
   };
 

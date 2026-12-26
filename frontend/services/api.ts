@@ -1,6 +1,10 @@
 import axios from "axios";
 
-export const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000/api";
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
+  (typeof window !== "undefined" && window.location.port === "3100"
+    ? "http://localhost:8001/api"
+    : "http://localhost:8000/api");
 
 let accessToken: string | null = null;
 let refreshToken: string | null = null;
