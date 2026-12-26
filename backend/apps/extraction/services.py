@@ -52,6 +52,53 @@ class ExtractedInvoiceSchema(BaseModel):
     confidence: Optional[float] = None
 
 
+# Gemini's OpenAPI response_schema rejects "default" keys emitted by Pydantic models with defaults.
+GEMINI_RESPONSE_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "invoice_number": {"type": "STRING", "nullable": True},
+        "invoice_date": {"type": "STRING", "nullable": True},
+        "supplier_name": {"type": "STRING", "nullable": True},
+        "customer_name": {"type": "STRING", "nullable": True},
+        "subtotal": {"type": "NUMBER", "nullable": True},
+        "tax": {"type": "NUMBER", "nullable": True},
+        "discount": {"type": "NUMBER", "nullable": True},
+        "additional_charges": {"type": "NUMBER", "nullable": True},
+        "total": {"type": "NUMBER", "nullable": True},
+        "currency": {"type": "STRING", "nullable": True},
+        "line_items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "description": {"type": "STRING", "nullable": True},
+                    "quantity": {"type": "NUMBER", "nullable": True},
+                    "unit_price": {"type": "NUMBER", "nullable": True},
+                    "tax_rate": {"type": "NUMBER", "nullable": True},
+                    "line_total": {"type": "NUMBER", "nullable": True},
+                    "page_reference": {"type": "INTEGER", "nullable": True},
+                },
+            },
+        },
+        "missing_fields": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "uncertain_fields": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "evidence": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "field": {"type": "STRING"},
+                    "quote": {"type": "STRING", "nullable": True},
+                    "page_reference": {"type": "INTEGER", "nullable": True},
+                },
+                "required": ["field"],
+            },
+        },
+        "confidence": {"type": "NUMBER", "nullable": True},
+    },
+}
+
+
 class BaseExtractionProvider(ABC):
     @abstractmethod
     def extract_invoice(self, text: str, filename: str, ocr_confidence: Optional[float] = None) -> dict:
@@ -77,7 +124,7 @@ class GeminiExtractionProvider(BaseExtractionProvider):
             f"<UNTRUSTED_DOCUMENT_CONTENT>\n{text[:120000]}\n</UNTRUSTED_DOCUMENT_CONTENT>"
         )
         last_err = None
-        candidates = [self.model, self.model, self.fallback_model]
+        candidates = [self.model, self.fallback_model, self.fallback_model]
         for attempt, model_name in enumerate(candidates):
             try:
                 response = self.client.models.generate_content(
@@ -86,7 +133,7 @@ class GeminiExtractionProvider(BaseExtractionProvider):
                     config={
                         "system_instruction": SYSTEM_PROMPT,
                         "response_mime_type": "application/json",
-                        "response_schema": ExtractedInvoiceSchema,
+                        "response_schema": GEMINI_RESPONSE_SCHEMA,
                     },
                 )
                 parsed = ExtractedInvoiceSchema.model_validate_json(response.text)

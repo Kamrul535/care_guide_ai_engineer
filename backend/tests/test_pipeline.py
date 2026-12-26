@@ -8,7 +8,7 @@ from PIL import Image
 from apps.cross_verification.services import CrossVerificationService
 from apps.documents.models import Document, ExtractedText
 from apps.documents.views import _percentile
-from apps.extraction.services import ExtractedInvoiceSchema
+from apps.extraction.services import ExtractedInvoiceSchema, GEMINI_RESPONSE_SCHEMA
 from apps.ingestion.services import CorruptedFileError, FileValidationService
 from apps.ocr.services import ImagePreprocessingService
 from apps.spreadsheets.services import SpreadsheetService
@@ -67,6 +67,19 @@ def test_pydantic_schema_allows_null_missing_fields():
     )
     assert payload.invoice_number is None
     assert "invoice_number" in payload.missing_fields
+
+
+def test_gemini_response_schema_has_no_defaults():
+    def _assert_no_default(node):
+        if isinstance(node, dict):
+            assert "default" not in node
+            for v in node.values():
+                _assert_no_default(v)
+        elif isinstance(node, list):
+            for v in node:
+                _assert_no_default(v)
+
+    _assert_no_default(GEMINI_RESPONSE_SCHEMA)
 
 
 def test_latency_percentile_calculation():
