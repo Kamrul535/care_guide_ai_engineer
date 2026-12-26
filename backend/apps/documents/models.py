@@ -14,6 +14,7 @@ class Document(models.Model):
         ("COMPLETED", "Completed"),
         ("NEEDS_REVIEW", "Needs Review"),
         ("FAILED", "Failed"),
+        ("CORRUPTED_FILE", "Corrupted File"),
     ]
     FILE_TYPE_CHOICES = [
         ("pdf", "PDF"),
@@ -63,6 +64,7 @@ class DocumentPage(models.Model):
     ocr_confidence = models.FloatField(null=True, blank=True)
     extracted_text = models.TextField(blank=True, default="")
     quality_notes = models.JSONField(default=list)
+    preprocessing_diagnostics = models.JSONField(default=dict)
 
     class Meta:
         db_table = "document_pages"
@@ -76,6 +78,7 @@ class ExtractedText(models.Model):
     structured_metadata = models.JSONField(default=dict)
     ocr_used = models.BooleanField(default=False)
     quality_warnings = models.JSONField(default=list)
+    preprocessing_diagnostics = models.JSONField(default=dict)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

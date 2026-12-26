@@ -7,6 +7,11 @@ class Organization(models.Model):
     name = models.CharField(max_length=150)
     slug = models.SlugField(max_length=160, unique=True)
     rounding_tolerance = models.DecimalField(max_digits=8, decimal_places=2, default="0.02")
+    missing_customer_severity = models.CharField(
+        max_length=16,
+        choices=[("error", "Error"), ("warning", "Warning")],
+        default="error",
+    )
     max_upload_mb = models.PositiveIntegerField(default=50)
     pdf_batch_size = models.PositiveIntegerField(default=20)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -93,8 +93,66 @@ class MeView(APIView):
                     "name": org.name,
                     "slug": org.slug,
                     "rounding_tolerance": str(org.rounding_tolerance),
+                    "missing_customer_severity": org.missing_customer_severity,
                     "max_upload_mb": org.max_upload_mb,
                     "pdf_batch_size": org.pdf_batch_size,
                 },
             }
         )
+
+
+class OrganizationSettingsSerializer(serializers.Serializer):
+    rounding_tolerance = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, required=False)
+    missing_customer_severity = serializers.ChoiceField(choices=["error", "warning"], required=False)
+    max_upload_mb = serializers.IntegerField(min_value=1, max_value=500, required=False)
+    pdf_batch_size = serializers.IntegerField(min_value=1, max_value=200, required=False)
+
+
+class OrganizationSettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = request.user.organization
+        return Response(
+            {
+                "id": str(org.id),
+                "name": org.name,
+                "rounding_tolerance": str(org.rounding_tolerance),
+                "missing_customer_severity": org.missing_customer_severity,
+                "max_upload_mb": org.max_upload_mb,
+                "pdf_batch_size": org.pdf_batch_size,
+            }
+        )
+
+    def patch(self, request):
+        org = request.user.organization
+        serializer = OrganizationSettingsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        updates = serializer.validated_data
+        changed = {}
+        for field, value in updates.items():
+            old_val = getattr(org, field)
+            if str(old_val) != str(value):
+                changed[field] = {"old": str(old_val), "new": str(value)}
+                setattr(org, field, value)
+        if changed:
+            org.save()
+            AuditLog.objects.create(
+                organization=org,
+                user=request.user,
+                action="ORGANIZATION_SETTINGS_UPDATED",
+                target_type="organization",
+                target_id=str(org.id),
+                details=changed,
+            )
+        return Response(
+            {
+                "id": str(org.id),
+                "name": org.name,
+                "rounding_tolerance": str(org.rounding_tolerance),
+                "missing_customer_severity": org.missing_customer_severity,
+                "max_upload_mb": org.max_upload_mb,
+                "pdf_batch_size": org.pdf_batch_size,
+            }
+        )
+

@@ -4,14 +4,15 @@ from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 from apps.audit.models import AuditLog
+from apps.cross_verification.services import CrossVerificationService
 from apps.documents.models import Document, DocumentPage, ExtractedText
 from apps.extraction.services import GeminiExtractionProvider
-from apps.ingestion.services import PDFExtractionService
+from apps.ingestion.services import CorruptedFileError, PDFExtractionService
 from apps.ocr.services import OCRService
 from apps.processing.models import ProcessingJob
 from apps.search.models import DocumentEmbedding
 from apps.spreadsheets.services import SpreadsheetService
-from apps.validation.models import Invoice, InvoiceLineItem
+from apps.validation.models import Invoice, InvoiceLineItem, ValidationError
 from apps.validation.services import FinancialValidationService
 
 
@@ -34,7 +35,9 @@ def process_document_pipeline(self, document_id: str, job_id: str):
     job.attempts += 1
     job.started_at = timezone.now()
     job.celery_task_id = self.request.id or ""
-    job.save(update_fields=["attempts", "started_at", "celery_task_id"])
+    job.is_dead_letter = False
+    job.dead_letter_reason = ""
+    job.save(update_fields=["attempts", "started_at", "celery_task_id", "is_dead_letter", "dead_letter_reason"])
 
     try:
         _set_stage("EXTRACTING", 15)
@@ -42,6 +45,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
         ext = os.path.splitext(doc.filename)[1].lower()
         warnings = []
         structured_meta = {}
+        doc_diagnostics = {"pages": []}
         ocr_used = False
         avg_ocr_conf = None
         full_text = ""
@@ -56,15 +60,18 @@ def process_document_pipeline(self, document_id: str, job_id: str):
             page_objs = []
             confs = []
             for pg in pages:
+                diag = dict(pg.preprocessing_diagnostics or {})
                 if pg.is_scanned:
                     ocr_res = OCRService.ocr_pdf_page(file_path, pg.page_number)
                     pg.text = ocr_res.text
                     pg.ocr_used = True
                     pg.ocr_confidence = ocr_res.confidence
                     pg.quality_notes = ocr_res.quality_notes
+                    diag.update(ocr_res.preprocessing_diagnostics)
                     ocr_used = True
                     confs.append(ocr_res.confidence)
                     warnings.extend(ocr_res.quality_notes)
+                doc_diagnostics["pages"].append({"page": pg.page_number, **diag})
                 page_objs.append(
                     DocumentPage(
                         document=doc,
@@ -74,6 +81,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                         ocr_confidence=pg.ocr_confidence,
                         extracted_text=pg.text,
                         quality_notes=pg.quality_notes or [],
+                        preprocessing_diagnostics=diag,
                     )
                 )
             DocumentPage.objects.bulk_create(page_objs)
@@ -86,6 +94,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
             ocr_used = True
             avg_ocr_conf = ocr_res.confidence
             warnings.extend(ocr_res.quality_notes)
+            doc_diagnostics = {"pages": [{"page": 1, **ocr_res.preprocessing_diagnostics}], **ocr_res.preprocessing_diagnostics}
             full_text = f"[Page 1]\n{ocr_res.text}"
             DocumentPage.objects.filter(document=doc).delete()
             DocumentPage.objects.create(
@@ -96,10 +105,11 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                 ocr_confidence=ocr_res.confidence,
                 extracted_text=ocr_res.text,
                 quality_notes=ocr_res.quality_notes,
+                preprocessing_diagnostics=ocr_res.preprocessing_diagnostics,
             )
 
         else:
-            sheet_out = SpreadsheetService.parse_spreadsheet(file_path, ext)
+            sheet_out = SpreadsheetService.parse_spreadsheet(file_path, ext, filename=doc.filename)
             doc.sheet_count = len(sheet_out.sheets)
             warnings.extend(sheet_out.warnings)
             full_text = sheet_out.full_text
@@ -109,6 +119,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                     for s in sheet_out.sheets
                 ]
             }
+            doc_diagnostics = {"extraction_mode": "spreadsheet_parser", "sheet_names": [s.sheet_name for s in sheet_out.sheets]}
 
         ExtractedText.objects.update_or_create(
             document=doc,
@@ -117,6 +128,7 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                 "structured_metadata": structured_meta,
                 "ocr_used": ocr_used,
                 "quality_warnings": warnings,
+                "preprocessing_diagnostics": doc_diagnostics,
             },
         )
 
@@ -152,24 +164,40 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                 },
             )
             inv.line_items.all().delete()
-            InvoiceLineItem.objects.bulk_create(
-                [
-                    InvoiceLineItem(
-                        invoice=inv,
-                        line_order=idx,
-                        description=item.description,
-                        quantity=item.quantity,
-                        unit_price=item.unit_price,
-                        tax_rate=item.tax_rate,
-                        line_total=item.line_total,
-                        page_reference=item.page_reference,
-                    )
-                    for idx, item in enumerate(payload.line_items)
-                ]
-            )
+            if doc.file_type != "spreadsheet":
+                InvoiceLineItem.objects.bulk_create(
+                    [
+                        InvoiceLineItem(
+                            invoice=inv,
+                            line_order=idx,
+                            description=item.description,
+                            quantity=item.quantity,
+                            unit_price=item.unit_price,
+                            tax_rate=item.tax_rate,
+                            line_total=item.line_total,
+                            page_reference=item.page_reference,
+                        )
+                        for idx, item in enumerate(payload.line_items)
+                    ]
+                )
 
         _set_stage("VALIDATING", 78)
-        issues = FinancialValidationService.validate_invoice(inv, doc.organization.rounding_tolerance)
+        if doc.file_type == "spreadsheet":
+            FinancialValidationService.validate_invoice(
+                inv, doc.organization.rounding_tolerance, doc.organization.missing_customer_severity
+            )
+            FinancialValidationService.validate_spreadsheet_ledger(
+                doc,
+                structured_meta.get("sheets", []),
+                doc.organization.rounding_tolerance,
+                doc.organization.missing_customer_severity,
+            )
+            CrossVerificationService.auto_cross_verify_ledger(doc)
+        else:
+            FinancialValidationService.validate_invoice(
+                inv, doc.organization.rounding_tolerance, doc.organization.missing_customer_severity
+            )
+            CrossVerificationService.auto_cross_verify_invoice(doc)
 
         _set_stage("INDEXING", 90)
         vec = provider.embed_text(f"{doc.filename}\n{payload.supplier_name}\n{payload.invoice_number}\n{full_text[:3500]}")
@@ -184,7 +212,8 @@ def process_document_pipeline(self, document_id: str, job_id: str):
                 model_name=provider.embedding_model,
             )
 
-        final_status = "NEEDS_REVIEW" if (issues or warnings) else "COMPLETED"
+        total_issues = ValidationError.objects.filter(document=doc).count()
+        final_status = "NEEDS_REVIEW" if (total_issues > 0 or warnings) else "COMPLETED"
         elapsed_ms = int((time.monotonic() - start_ts) * 1000)
         doc.status = final_status
         doc.current_stage = final_status
@@ -203,10 +232,46 @@ def process_document_pipeline(self, document_id: str, job_id: str):
             action="DOCUMENT_PROCESSED",
             target_type="document",
             target_id=str(doc.id),
-            details={"status": final_status, "duration_ms": elapsed_ms},
+            details={"status": final_status, "duration_ms": elapsed_ms, "validation_errors": total_issues},
+        )
+    except CorruptedFileError as exc:
+        elapsed_ms = int((time.monotonic() - start_ts) * 1000)
+        reason = str(exc)
+        doc.status = "CORRUPTED_FILE"
+        doc.current_stage = "CORRUPTED_FILE"
+        doc.progress_pct = 100
+        doc.error_message = reason
+        doc.processing_time_ms = elapsed_ms
+        doc.save(update_fields=["status", "current_stage", "progress_pct", "error_message", "processing_time_ms", "updated_at"])
+
+        job.status = "DEAD_LETTER"
+        job.stage = "CORRUPTED_FILE"
+        job.progress_pct = 100
+        job.is_dead_letter = True
+        job.dead_letter_reason = f"Permanent structural file corruption: {reason}"
+        job.error_message = reason
+        job.completed_at = timezone.now()
+        job.save(
+            update_fields=[
+                "status",
+                "stage",
+                "progress_pct",
+                "is_dead_letter",
+                "dead_letter_reason",
+                "error_message",
+                "completed_at",
+            ]
+        )
+        AuditLog.objects.create(
+            organization=doc.organization,
+            action="DOCUMENT_DEAD_LETTERED",
+            target_type="document",
+            target_id=str(doc.id),
+            details={"status": "CORRUPTED_FILE", "reason": reason},
         )
     except Exception as exc:
         elapsed_ms = int((time.monotonic() - start_ts) * 1000)
+        is_final_attempt = job.attempts > job.max_retries
         doc.status = "FAILED"
         doc.current_stage = "FAILED"
         doc.progress_pct = 100
@@ -214,10 +279,24 @@ def process_document_pipeline(self, document_id: str, job_id: str):
         doc.processing_time_ms = elapsed_ms
         doc.save(update_fields=["status", "current_stage", "progress_pct", "error_message", "processing_time_ms", "updated_at"])
 
-        job.status = "FAILED"
-        job.stage = "FAILED"
+        job.status = "DEAD_LETTER" if is_final_attempt else "FAILED"
+        job.stage = "DEAD_LETTER" if is_final_attempt else "FAILED"
         job.progress_pct = 100
+        job.is_dead_letter = is_final_attempt
+        job.dead_letter_reason = f"Retries exhausted ({job.attempts}): {exc}" if is_final_attempt else ""
         job.error_message = str(exc)
         job.completed_at = timezone.now()
-        job.save(update_fields=["status", "stage", "progress_pct", "error_message", "completed_at"])
+        job.save(
+            update_fields=[
+                "status",
+                "stage",
+                "progress_pct",
+                "is_dead_letter",
+                "dead_letter_reason",
+                "error_message",
+                "completed_at",
+            ]
+        )
+        if not is_final_attempt and self.request.id:
+            raise self.retry(exc=exc)
         raise

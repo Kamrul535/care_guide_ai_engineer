@@ -1,7 +1,7 @@
 import hashlib
 import os
-from dataclasses import dataclass
-from typing import Callable, List, Optional
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional
 import fitz  # PyMuPDF
 
 ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".xlsx", ".xls", ".csv"}
@@ -18,6 +18,10 @@ MAGIC_SIGNATURES = {
 }
 
 
+class CorruptedFileError(ValueError):
+    """Permanent structural corruption error (routed directly to CORRUPTED_FILE + Dead-Letter Queue)."""
+
+
 @dataclass
 class PageExtraction:
     page_number: int
@@ -26,6 +30,7 @@ class PageExtraction:
     ocr_used: bool = False
     ocr_confidence: Optional[float] = None
     quality_notes: Optional[List[str]] = None
+    preprocessing_diagnostics: Dict[str, Any] = field(default_factory=dict)
 
 
 class FileValidationService:
@@ -35,21 +40,23 @@ class FileValidationService:
         if ext not in ALLOWED_EXTENSIONS:
             raise ValueError(f"Unsupported extension '{ext}'.")
         if len(content_bytes) == 0:
-            raise ValueError("Empty file cannot be processed.")
+            raise CorruptedFileError("Corrupted file: empty payload (0 bytes).")
         if len(content_bytes) > max_mb * 1024 * 1024:
             raise ValueError(f"File exceeds maximum size limit of {max_mb} MB.")
 
         if ext == ".csv":
             if b"\x00" in content_bytes[:4096]:
-                raise ValueError("Corrupted CSV: binary null bytes detected.")
+                raise CorruptedFileError("Corrupted CSV: binary null bytes detected.")
             return "spreadsheet"
 
         sigs = MAGIC_SIGNATURES.get(ext, ())
         header = content_bytes[:2048]
         if sigs and not any(header.lstrip().startswith(sig) or (ext == ".pdf" and sig in header) for sig in sigs):
-            raise ValueError(f"Corrupted or spoofed file: invalid {ext} signature.")
+            raise CorruptedFileError(f"Corrupted file: invalid {ext} magic header signature.")
 
         if ext == ".pdf":
+            if b"%%EOF" not in content_bytes[-4096:] and b"endobj" not in content_bytes:
+                raise CorruptedFileError("Corrupted PDF: missing PDF EOF / object trailer structure.")
             return "pdf"
         if ext in {".jpg", ".jpeg", ".png", ".tif", ".tiff"}:
             return "image"
@@ -70,10 +77,15 @@ class PDFExtractionService:
         progress_cb: Optional[Callable[[int], None]] = None,
     ) -> List[PageExtraction]:
         results: List[PageExtraction] = []
-        with fitz.open(file_path) as doc:
+        try:
+            doc_ctx = fitz.open(file_path)
+        except Exception as exc:
+            raise CorruptedFileError(f"Corrupted PDF structure: cannot open file ({exc}).") from exc
+
+        with doc_ctx as doc:
             total_pages = len(doc)
             if total_pages == 0:
-                raise ValueError("Corrupted PDF: 0 pages found.")
+                raise CorruptedFileError("Corrupted PDF structure: 0 pages found.")
 
             for start in range(0, total_pages, batch_size):
                 end = min(total_pages, start + batch_size)
@@ -86,7 +98,8 @@ class PDFExtractionService:
                             page_number=page_idx + 1,
                             is_scanned=is_scanned,
                             text=text,
-                            quality_notes=["Low native text density; routed to OCR."] if is_scanned else [],
+                            quality_notes=[],
+                            preprocessing_diagnostics={"extraction_mode": "ocr_pending" if is_scanned else "pymupdf_native"},
                         )
                     )
                 if progress_cb:

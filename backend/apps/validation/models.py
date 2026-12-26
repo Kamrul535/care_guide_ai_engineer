@@ -73,3 +73,27 @@ class ValidationError(models.Model):
 
     class Meta:
         db_table = "validation_errors"
+
+
+class EvaluationRun(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.CASCADE, related_name="evaluation_runs")
+    sample_count = models.PositiveIntegerField(default=0)
+    field_accuracy = models.FloatField(default=0.0)
+    precision_score = models.FloatField(default=0.0)
+    recall_score = models.FloatField(default=0.0)
+    f1_score = models.FloatField(default=0.0)
+    validation_accuracy = models.FloatField(default=0.0)
+    p50_processing_ms = models.FloatField(default=0.0)
+    p95_processing_ms = models.FloatField(default=0.0)
+    avg_processing_ms = models.FloatField(default=0.0)
+    success_rate = models.FloatField(default=0.0)
+    failure_rate = models.FloatField(default=0.0)
+    sample_limitation_note = models.TextField(blank=True, default="")
+    results = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        db_table = "evaluation_runs"
+        ordering = ["-created_at"]
+

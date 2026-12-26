@@ -1,6 +1,7 @@
 import csv
 from dataclasses import dataclass
-from typing import Any, Dict, List
+import os
+from typing import Any, Dict, List, Optional
 import pandas as pd
 
 
@@ -20,7 +21,7 @@ class SpreadsheetOutput:
 
 class SpreadsheetService:
     @staticmethod
-    def parse_spreadsheet(file_path: str, ext: str) -> SpreadsheetOutput:
+    def parse_spreadsheet(file_path: str, ext: str, filename: Optional[str] = None) -> SpreadsheetOutput:
         warnings: List[str] = []
         sheets: List[ParsedSheet] = []
         text_chunks: List[str] = []
@@ -35,7 +36,8 @@ class SpreadsheetService:
                 except csv.Error:
                     delimiter = ","
             df = pd.read_csv(file_path, sep=delimiter, encoding="utf-8-sig", on_bad_lines="warn", dtype=str)
-            frames = {"Sheet1": df}
+            label_name = os.path.basename(filename or file_path)
+            frames = {f"CSV ({label_name})": df}
         else:
             engine = "openpyxl" if ext == ".xlsx" else "xlrd"
             frames = pd.read_excel(file_path, sheet_name=None, engine=engine, dtype=str)
