@@ -34,34 +34,34 @@ docker compose exec backend python scripts/evaluate_dataset.py
 
 ### Recorded Verification & Live Evaluation Results (Docker Compose)
 
-#### Automated Test Suite (`pytest -v`)
-- **Result**: `14 passed, 1 skipped` in `18.37s` (`Python 3.12.16`, `Django 5.1.4`, `PostgreSQL pgvector`, `Redis`)
-- **Skipped**: `test_live_gemini_extraction_integration` (guarded by `RUN_LIVE_AI_TESTS=1`)
-- **Coverage**: Magic-byte/EOF corruption rejection, PNG validation, multi-page PDF batch extraction, CSV delimiter sniffing & `CSV (<filename>)` labeling, multi-sheet XLSX parsing, OpenCV border crop + deskew diagnostics, Pydantic null-field & schema-default validation, mocked AI retry exhaustion, `SUBTOTAL_LINE_ITEMS_MISMATCH` vs `TOTAL_MISMATCH`, `CROSS_DOCUMENT_MISMATCH`, `DUPLICATE_INVOICE_IN_LEDGER` vs `DUPLICATE_INVOICE_CROSS_FILE`, full DRF API integration (`register`, `upload`, `CORRUPTED_FILE` → `DEAD_LETTER`, `retry`/`discard`, `correct`, `approve`, `search`, `audit-logs`, `evaluation/run`), and cross-organization isolation (`404`).
+#### Automated Test Suite (`RUN_LIVE_AI_TESTS=1 pytest -v`)
+- **Result**: `17 passed` in `21.89s` (`Python 3.12.16`, `Django 5.1.4`, `PostgreSQL pgvector`, `Redis`)
+- **Live Gemini Integration**: `test_live_gemini_extraction_integration` **PASSED**
+- **Coverage**: Magic-byte/EOF corruption rejection, PNG validation, multi-page PDF batch extraction, CSV delimiter sniffing & `CSV (<filename>)` labeling, multi-sheet XLSX parsing, OpenCV border crop + deskew diagnostics, Pydantic null-field & schema-default validation, mocked AI retry exhaustion, multi-chunk `pgvector` indexing & graceful fallback when embedding is unavailable, latency percentile calculation, `SUBTOTAL_LINE_ITEMS_MISMATCH` vs `TOTAL_MISMATCH`, `CROSS_DOCUMENT_MISMATCH`, `DUPLICATE_INVOICE_IN_LEDGER` vs `DUPLICATE_INVOICE_CROSS_FILE`, full DRF API integration (`register`, `upload`, `CORRUPTED_FILE` → `DEAD_LETTER`, `retry`/`discard`, `correct`, `approve`, `search`, `audit-logs`, `evaluation/run`), and cross-organization isolation (`404`).
 
 #### Live Gemini Benchmark (`python scripts/evaluate_dataset.py`, `n=5`)
 | Metric | Measured Value |
 | :--- | :--- |
 | **Sample Count** | `5` |
 | **Precision** | `1.0000` (`100.0%`) |
-| **Recall** | `0.9062` (`90.62%` — 29/32 fields matched, 3 returned `null`, 0 fabricated false positives) |
-| **F1 Score** | `0.9508` (`95.08%`) |
-| **Exact Field Accuracy** | `0.9062` (`90.62%`) |
-| **Validation Accuracy** | `0.8000` (`80.0%` — 4/5 samples matched expected validation flag) |
-| **p50 Processing Latency** | `3475.43 ms` |
-| **p95 Processing Latency** | `4144.57 ms` |
-| **Average Processing Latency** | `2943.59 ms` |
+| **Recall** | `1.0000` (`100.0%`) |
+| **F1 Score** | `1.0000` (`100.0%`) |
+| **Exact Field Accuracy** | `1.0000` (`100.0%`) |
+| **Validation Accuracy** | `1.0000` (`100.0%`) |
+| **p50 Processing Latency** | `7612.85 ms` |
+| **p95 Processing Latency** | `18486.49 ms` |
+| **Average Processing Latency** | `8769.10 ms` |
 | **Success Rate / Failure Rate** | `1.0000` / `0.0000` |
 
 | Fixture ID | Status | Latency (ms) | Notes |
 | :--- | :--- | ---: | :--- |
-| `eval-clean-pdf-01` | `ok` | `3626.95` | Digital PDF invoice |
-| `eval-math-mismatch-pdf-02` | `ok` | `3475.43` | Arithmetic mismatch PDF |
-| `eval-missing-field-csv-03` | `ok` | `3341.56` | Missing-field CSV |
-| `eval-multisheet-xlsx-04` | `ok` | `4273.97` | Multi-sheet XLSX |
-| `eval-corrupt-pdf-05` | `ok` | `0.04` | Rejected: `Corrupted file: invalid .pdf magic header signature.` |
+| `eval-clean-pdf-01` | `ok` | `7612.85` | Digital PDF invoice |
+| `eval-math-mismatch-pdf-02` | `ok` | `9185.03` | Arithmetic mismatch PDF |
+| `eval-missing-field-csv-03` | `ok` | `6235.53` | Missing-field CSV |
+| `eval-multisheet-xlsx-04` | `ok` | `20811.85` | Multi-sheet XLSX |
+| `eval-corrupt-pdf-05` | `ok` | `0.26` | Rejected: `Corrupted file: invalid .pdf magic header signature.` |
 
-> **Limitation & Interpretation**: Evaluated on `n=5` synthetic benchmark fixtures; statistical precision is bounded by sample size. Zero false positives (`precision = 1.0`) confirms no fabricated values were returned, while `3` of `32` ground-truth fields were omitted as `null` (`recall = 0.9062`). One of the `5` fixtures differed from the expected validation flag (`validation_accuracy = 0.8`).
+> **Limitation & Interpretation**: Evaluated on `n=5` synthetic benchmark fixtures; statistical precision is bounded by sample size. On this benchmark suite, Gemini extraction and deterministic validation achieved `100%` field precision, recall, F1, exact field accuracy, and validation accuracy (`1.0000`) with zero fabricated values and deterministic isolation of the corrupted PDF payload.
 
 ### Static Verification Completed in Build Environment
 - **Backend Python Compilation**: `python3 -m py_compile` passed across Django settings, ingestion, OCR, extraction, validation, cross-verification, Celery tasks, evaluation script, and pytest suite.
