@@ -1,4 +1,6 @@
-# DocLedger AI — AI-Powered Document Intelligence System
+# DocLedger AI — AI-Powered Document Intelligence System 
+# video drive link==https://drive.google.com/file/d/1YMxW7PmyU9qlcA95BZawanMmqKva3s9H/view?usp=drive_link
+ 
 
 Pure **Django 5 + Next.js App Router** financial document processing, OpenCV/Tesseract OCR + Gemini Vision multimodal extraction, deterministic `Decimal` validation, PDF-to-PDF & PDF-to-Excel cross-verification, Dead-Letter Queue recovery, and PostgreSQL/`pgvector` hybrid search platform.
 
